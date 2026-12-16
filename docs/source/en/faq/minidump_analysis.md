@@ -15,10 +15,11 @@ A minidump does not contain full debug information. AXCL release/install outputs
 Both host processes that use AXCL and the device-side `slave_worker` / `slave_daemon` processes can generate minidumps. The analysis flow is the same; only the symbol paths differ according to the crashed process. A host process that enables minidump with [axclInitializeMinidump](../develop/c/minidump_api.md#axclInitializeMinidump) writes its `.dmp` to the directory set by [AXCL_DUMP_DIR](../appendix/environment_variables.md#AXCL_DUMP_DIR), the directory given in the call, or `/tmp` on Linux, in that order.
 
 ```{important}
-Function names, source files, and line numbers depend on matching Breakpad symbols. The symbols should come from the same build as the crashed binaries; symbols from a different build may fail to resolve source line numbers correctly.
+- Function names, source files, and line numbers depend on matching Breakpad symbols. The symbols should come from the same build as the crashed binaries; symbols from a different build may fail to resolve source line numbers correctly.
+- Breakpad minidump is currently not supported on `loongarch64` hosts (`libaxcl_minidump.so` is not provided); `x86_64`, `aarch64`, and `riscv64` hosts as well as the device side are unaffected.
 ```
 
-The method for obtaining symbols is described in the [Minidump section of the userspace build document](../develop/build/usr.md#minidump-symbols). That section already explains how to generate `axcl-host-minidump-symbols.tar.gz`, `axcl-device-minidump-symbols.tar.gz`, and `axcl-all-minidump-symbols.tar.gz`; this document does not repeat the symbol generation steps.
+The method for obtaining symbols is described in the [Minidump section of the User Space Build Guide](../develop/build/usr.md#minidump-symbols). That section already explains how to generate `axcl-host-minidump-symbols.tar.gz`, `axcl-device-minidump-symbols.tar.gz`, and `axcl-all-minidump-symbols.tar.gz`; this document does not repeat the symbol generation steps.
 
 ```{tip}
 Recommended automated script: AXCL provides an offline analysis script `analyze_minidump.sh` that automates archive extraction, symbol paths configuration, and stack unwinding in one command. For details, see [analyze_minidump.sh Tool Documentation](../develop/tools/analyze_minidump.md). Continue reading below for the manual step-by-step procedure.
@@ -63,7 +64,7 @@ Where:
 
 - `host/<variant>/tools/minidump_stackwalk` is the analysis tool. The later `STACKWALK` variable points to this file.
 - `host/<variant>/symbols` contains symbols for host processes.
-- `device/arm64_glibc/symbols` contains symbols for device-side `slave_worker` / `slave_daemon` and native SDK `.so` files.
+- `device/arm64_glibc/symbols` contains symbols for device-side `slave_worker` / `slave_daemon` and NATIVE SDK `.so` files.
 
 Example `minidump_stackwalk` tool path:
 
@@ -184,7 +185,7 @@ module!function [file.cpp : line + offset]
 For example:
 
 ```text
-axcl_sample_runtime!main [main.cpp : 25 + 0x0]
+axcl_sample_runtime!main [main.cpp : 32 + 0x0]
 ```
 
 Seeing `function name + source file + line number` indicates that the `.dmp`, symbols, and symbol paths basically match. The source location in the crashed thread can then be used to continue locating the issue.
@@ -236,9 +237,9 @@ find /tmp/axcl-symbols -name '*.sym' | head
 
 If the `.sym` count is 0, the symbols package or extracted directory is usually incorrect.
 
-### 8.2 The crashed thread is in a native SDK `.so`
+### 8.2 The crashed thread is in a NATIVE SDK `.so`
 
-When the crashed thread is in a native SDK `.so`, the corresponding library symbols usually exist in device symbols:
+When the crashed thread is in a NATIVE SDK `.so`, the corresponding library symbols usually exist in device symbols:
 
 ```bash
 find /tmp/axcl-symbols/device/arm64_glibc/symbols/lib -maxdepth 3 -name '*.sym' | sort | head -50
@@ -258,7 +259,7 @@ find /tmp/axcl-symbols/device/arm64_glibc/symbols/lib -maxdepth 3 -name '*.sym' 
 
 ## Appendix A: Example for constructing and analyzing a null-pointer minidump
 
-This appendix walks through a complete example, from constructing a crash to analyzing the minidump. The sample process is `axcl_sample_runtime`, and the crash is a null-pointer access. The example only validates the minidump generation and analysis flow; the temporary code is reverted afterward.
+This appendix walks through a complete example, from constructing a crash to analyzing the minidump. The sample process is `axcl_sample_runtime`, and the crash is a null-pointer access. The example only validates the minidump generation and analysis flow; revert the temporary code afterward.
 
 ### A.1 Construct a null-pointer crash
 
@@ -270,7 +271,7 @@ Temporary change in the include area:
 #include <cstdlib>
 ```
 
-Temporary change after `axclInitializeMinidump(nullptr);` in `main()`:
+Temporary change after the `#endif` of the `axclInitializeMinidump(nullptr);` block in `main()`:
 
 ```cpp
 if (std::getenv("AXCL_SAMPLE_RUNTIME_NULL_DEREF")) {
@@ -285,10 +286,11 @@ The temporary code diff is as follows:
 +#include <cstdlib>
  #include <thread>
  #include "axcl.h"
- #include "axcl_minidump.h"
 @@
  int main(int argc, char *argv[]) {
+ #ifdef AXCL_HAVE_MINIDUMP
      axclInitializeMinidump(nullptr);
+ #endif
 +
 +    if (std::getenv("AXCL_SAMPLE_RUNTIME_NULL_DEREF")) {
 +        volatile int *null_ptr = nullptr;
@@ -315,7 +317,7 @@ axcl/out/axcl_linux_x64_gnu/bin/axcl_sample_runtime
 
 ### A.3 Collect symbols
 
-Symbol generation is described in the [Minidump section of the userspace build document](../develop/build/usr.md#minidump-symbols). This example uses host symbols:
+Symbol generation is described in the [Minidump section of the User Space Build Guide](../develop/build/usr.md#minidump-symbols). This example uses host symbols:
 
 ```bash
 cd axcl
@@ -407,7 +409,7 @@ Example key lines:
 121:Crash reason:  SIGSEGV /SEGV_MAPERR
 122:Crash address: 0x0
 125:Thread 0 (crashed)
-126: 0  axcl_sample_runtime!main [main.cpp : 25 + 0x0]
+126: 0  axcl_sample_runtime!main [main.cpp : 32 + 0x0]
 ```
 
 The result means:
@@ -415,11 +417,11 @@ The result means:
 - `Crash reason: SIGSEGV /SEGV_MAPERR`: invalid memory access.
 - `Crash address: 0x0`: the accessed address is null.
 - `Thread 0 (crashed)`: the crashed thread is thread 0.
-- `axcl_sample_runtime!main [main.cpp : 25 + 0x0]`: the symbols resolve the crash address to line 25 of the modified `main.cpp`, which is `*null_ptr = 0;` in the temporary code.
+- `axcl_sample_runtime!main [main.cpp : 32 + 0x0]`: the symbols resolve the crash address to line 32 of the modified `main.cpp`, which is `*null_ptr = 0;` in the temporary code.
 
 ### A.8 Restore the temporary code
 
-After the validation, revert the temporary crash code in `axcl/host/sample/runtime/main.cpp`. In the source repository, restore the file with:
+After the validation, revert the temporary crash code in `axcl/host/sample/runtime/main.cpp`. If you are working from an extracted source archive, back up `main.cpp` beforehand and restore it manually; in a Git repository, restore the file with:
 
 ```bash
 cd axcl

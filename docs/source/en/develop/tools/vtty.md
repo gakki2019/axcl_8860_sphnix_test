@@ -27,7 +27,7 @@ Verify the installation:
 picocom --help
 ```
 
-## 2. Pre-use checks
+## 2. Pre-Use Checks
 
 The loading behavior of `ax_vtty` depends on where it runs:
 
@@ -46,7 +46,7 @@ axcl-smi sh -d 0 "ls -l /dev/ttyAXV*"
 
 When the device side is ready, these commands normally show `ax_vtty` and `/dev/ttyAXV0`. `axcl-smi sh` is intended for checks and does not provide an interactive TTY; use `picocom` for the actual terminal session.
 
-## 3. Loading the host driver
+## 3. Loading the Host Driver
 
 On the host, load only `ax_vtty` manually:
 
@@ -70,7 +70,7 @@ The kernel log maps each node to a device ID, for example:
 vtty: /dev/ttyAXV0 devid 3 port 80 ready, rx_pkts 1024 payload 1024
 ```
 
-The host module normally needs to be loaded only once. A device that comes online after loading gets a new node automatically. If a device is removed or its device ID changes, reload the host module to recreate the nodes.
+The host module normally needs to be loaded only once. A device that comes online after loading gets a new node automatically. If a device reboots and comes back online with the same device ID after going temporarily offline, `ax_vtty` preserves the terminal session and reconnects automatically without reloading the module. Reload the host module only when a device is removed or its device ID changes.
 
 ## 4. Connecting with `picocom`
 
@@ -91,7 +91,7 @@ Common terminal settings:
 | Hardware flow control | Disabled |
 | Software flow control | Disabled |
 
-After entering `picocom`, a login prompt is shown when `getty` is running on the device. Log in with the credentials configured for the device.
+After entering `picocom`, a login prompt is shown when `getty` is running on the device (started automatically during device boot by default). Log in with the credentials configured for the device.
 
 Exit `picocom` with:
 
@@ -107,11 +107,11 @@ sudo picocom -b 115200 --flow n /dev/ttyAXV1
 
 Only one terminal program should own a node at a time. Running multiple `picocom`, `screen`, or `minicom` instances on the same node can interleave output or steal input.
 
-## 5. Complete usage example
+## 5. Complete Usage Example
 
 The following example checks the device, loads the host driver, and opens a device shell.
 
-### 5.1 Check the device side
+### 5.1 Check the Device Side
 
 ```bash
 axcl-smi sh -d 0 "lsmod | grep -E 'ax_comm|ax_vtty'"
@@ -120,14 +120,14 @@ axcl-smi sh -d 0 "ls -l /dev/ttyAXV*"
 
 If `ax_vtty` is missing on the device, check the device boot sequence and kernel log. Normally, the device side does not require a manual `insmod`.
 
-### 5.2 Load the host driver
+### 5.2 Load the Host Driver
 
 ```bash
 sudo modprobe ax_vtty
 ls -l /dev/ttyAXV*
 ```
 
-### 5.3 Connect to the terminal
+### 5.3 Connect to the Terminal
 
 ```bash
 sudo picocom -b 115200 --flow n /dev/ttyAXV0
@@ -139,9 +139,9 @@ Then run a command in the device terminal:
 cat /proc/ax_proc/version
 ```
 
-## 6. Selecting a device and naming nodes
+## 6. Selecting a Device and Naming Nodes
 
-By default, the host module creates a node for every online device, up to 32. To connect only to one device, pass its `devid` when loading the host module:
+By default, the host module creates a node for every online device, up to 32. To connect only to one device, pass its `devid` (the COMM driver device ID, which can be checked via `dmesg | grep 'vtty: /dev/'` after a default load or in `/proc/ax_proc/comm/info`; note that it may differ from the `axcl-smi` device index) when loading the host module:
 
 ```bash
 sudo modprobe ax_vtty devid=3
@@ -157,9 +157,9 @@ Common module parameters:
 | --- | ---: | --- |
 | `devid` | `-1` | `-1` selects all devices; a non-negative value selects one device ID. |
 | `port` | `80` | Virtual terminal communication port. Both sides must use the same port convention. |
-| `dev_name` | `ttyAXV` | Prefix for host-side TTY nodes. |
+| `dev_name` | `ttyAXV` | Prefix for TTY nodes (applies on the side where the module is loaded). |
 | `payload_size` | `1024` | Maximum payload of one communication packet, in bytes. Values outside `256` to `1024` are clamped to that range. |
-| `rx_buf_size` | `1048576` | Receive buffer size, in bytes. Values above `16777216` are clamped to `16777216`. |
+| `rx_buf_size` | `1048576` | Receive buffer size, in bytes. At least 256 packets are allocated (about 256 KiB at default `payload_size=1024`), and values above `16777216` are clamped to `16777216`. |
 
 Parameters take effect only when the module is loaded. Exit `picocom` before changing them, then unload and reload the module:
 

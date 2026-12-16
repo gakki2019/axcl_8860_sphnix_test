@@ -81,6 +81,7 @@ AXCL_EXPORT axclError axclrtDestroyStream(axclrtStream stream);
 - Before destroying the Stream, this function waits for all tasks previously submitted to it to complete.
 - If the Stream holds an asynchronous task error that has not been returned yet (see [axclrtSynchronizeStream](#axclrtSynchronizeStream)), this function returns that error and does not destroy the Stream. The error is cleared once returned; call this function again to destroy the Stream.
 - If the device is offline, this function releases the Stream without waiting, because its unfinished tasks have already been aborted.
+- If the device reports a failure while destroying the Stream, this function returns that error.
 
 #### Remark
 
@@ -117,6 +118,7 @@ AXCL_EXPORT axclError axclrtDestroyStreamForce(axclrtStream stream);
 
 - Unlike [axclrtDestroyStream](#axclrtDestroyStream), this function does not wait for submitted tasks to complete.
 - Unfinished tasks may be discarded, and this function does not report stored asynchronous task errors.
+- If the device reports a failure while destroying the Stream, this function returns that error.
 
 #### Remark
 

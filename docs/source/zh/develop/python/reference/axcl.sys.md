@@ -7,10 +7,10 @@
 - [axcl.sys.mem_alloc](#axcl.sys.mem_alloc): 从 CMM 分区分配不可缓存的连续内存。本接口分配可供通用用途使用的物理连续内存块。返回的物理地址必须通过相应接口释放（源码未提供接口引用）。
 - [axcl.sys.mem_alloc_cached](#axcl.sys.mem_alloc_cached): 从 CMM 分区分配可缓存的连续内存。本接口分配物理连续内存块，并将其映射为可缓存内存。与硬件共享缓冲区时，需使用缓存维护接口。
 - [axcl.sys.mem_free](#axcl.sys.mem_free): 释放已分配的内存（源码未提供分配接口引用）。
-- [axcl.sys.mmap](#axcl.sys.mmap): 将物理内存映射到不可缓存的用户虚拟地址。映射由 /dev/axdev/ax_cmm 处理。输入物理范围可以是 CMM 管理的内存，也可以是不受 CMM 管理的任意有效 DDR 物理范围。
-- [axcl.sys.mmap_cache](#axcl.sys.mmap_cache): 将物理内存映射到可缓存的用户虚拟地址。映射由 /dev/axdev/ax_cmm 处理。输入物理范围可以是 CMM 管理的内存，也可以是不受 CMM 管理的任意有效 DDR 物理范围。
-- [axcl.sys.mmap_fast](#axcl.sys.mmap_fast): 通过快速映射路径，将物理内存映射到不可缓存的用户虚拟地址。对于 CMM 管理的内存，SDK 映射整个已分配内存块；若映射已存在，则复用它。对于不受管理的 DDR 内存，SDK 每次调用均映射指定物理范围。
-- [axcl.sys.mmap_cache_fast](#axcl.sys.mmap_cache_fast): 通过快速映射路径，将物理内存映射到可缓存的用户虚拟地址。对于 CMM 管理的内存，SDK 映射整个已分配内存块；若映射已存在，则复用它。对于不受管理的 DDR 内存，SDK 每次调用均映射指定物理范围。
+- [axcl.sys.mmap](#axcl.sys.mmap): 将设备物理内存映射到不可缓存的设备侧用户虚拟地址。映射在设备侧由 /dev/axdev/ax_cmm 处理。返回的虚拟地址属于设备侧进程地址空间，Host 侧不可直接解引用。输入物理范围可以是 CMM 管理的内存，也可以是不受 CMM 管理的任意有效 DDR 物理范围。
+- [axcl.sys.mmap_cache](#axcl.sys.mmap_cache): 将设备物理内存映射到可缓存的设备侧用户虚拟地址。映射在设备侧由 /dev/axdev/ax_cmm 处理。返回的虚拟地址属于设备侧进程地址空间，Host 侧不可直接解引用。输入物理范围可以是 CMM 管理的内存，也可以是不受 CMM 管理的任意有效 DDR 物理范围。
+- [axcl.sys.mmap_fast](#axcl.sys.mmap_fast): 通过快速映射路径，将设备物理内存映射到不可缓存的设备侧用户虚拟地址。映射在设备侧执行，返回的虚拟地址属于设备侧进程地址空间，Host 侧不可直接解引用。对于 CMM 管理的内存，SDK 映射整个已分配内存块；若映射已存在，则复用它。对于不受管理的 DDR 内存，SDK 每次调用均映射指定物理范围。
+- [axcl.sys.mmap_cache_fast](#axcl.sys.mmap_cache_fast): 通过快速映射路径，将设备物理内存映射到可缓存的设备侧用户虚拟地址。映射在设备侧执行，返回的虚拟地址属于设备侧进程地址空间，Host 侧不可直接解引用。对于 CMM 管理的内存，SDK 映射整个已分配内存块；若映射已存在，则复用它。对于不受管理的 DDR 内存，SDK 每次调用均映射指定物理范围。
 - [axcl.sys.munmap](#axcl.sys.munmap): 解除 AX_SYS_Mmap 接口返回的用户虚拟地址映射。
 - [axcl.sys.mflush_cache](#axcl.sys.mflush_cache): 将 CPU 缓存内容刷新到 DDR 内存，并使缓存行失效。硬件读取最近由 CPU 修改的数据前，需调用本接口。
 - [axcl.sys.minvalidate_cache](#axcl.sys.minvalidate_cache): CPU 读取共享 DDR 内存前，使 CPU 缓存失效。
@@ -37,8 +37,8 @@
 - [axcl.sys.sleep](#axcl.sys.sleep): 请求系统进入休眠模式。
 - [axcl.sys.wake_lock](#axcl.sys.wake_lock): 为模块获取用户态 WakeLock。
 - [axcl.sys.wake_unlock](#axcl.sys.wake_unlock): 释放模块的用户态 WakeLock。
-- [axcl.sys.register_event_cb](#axcl.sys.register_event_cb): 为模块注册休眠/唤醒事件回调函数。
-- [axcl.sys.unregister_event_cb](#axcl.sys.unregister_event_cb): 注销模块的休眠/唤醒事件回调函数。
+- [axcl.sys.register_event_cb](#axcl.sys.register_event_cb): 为模块注册休眠/唤醒事件回调函数。Host 不支持此接口。
+- [axcl.sys.unregister_event_cb](#axcl.sys.unregister_event_cb): 注销模块的休眠/唤醒事件回调函数。Host 不支持此接口。
 - [axcl.sys.sleep_time_stamp](#axcl.sys.sleep_time_stamp): 在用户态休眠/唤醒流程中添加时间戳点。
 
 <br>
@@ -264,7 +264,7 @@ ret = axcl.sys.mem_free(phyaddr, pviraddr)
 
 ### 2.6. axcl.sys.mmap
 
-将物理内存映射到不可缓存的用户虚拟地址。映射由 /dev/axdev/ax_cmm 处理。输入物理范围可以是 CMM 管理的内存，也可以是不受 CMM 管理的任意有效 DDR 物理范围。
+将设备物理内存映射到不可缓存的设备侧用户虚拟地址。映射在设备侧由 /dev/axdev/ax_cmm 处理。返回的虚拟地址属于设备侧进程地址空间，Host 侧不可直接解引用。输入物理范围可以是 CMM 管理的内存，也可以是不受 CMM 管理的任意有效 DDR 物理范围。
 
 #### 2.6.1. 函数
 
@@ -289,7 +289,7 @@ AX_VOID * AX_SYS_Mmap(AX_U64 phyaddr, AX_U64 size);
 
 #### 2.6.3. 返回值
 
-- `ret`: *int* — 成功时返回有效虚拟地址；失败时返回 NULL。
+- `ret`: *int* — 成功时返回有效的设备侧用户虚拟地址；失败时返回 NULL。该地址不是 Host 虚拟地址，Host 侧不得直接解引用；仅可将其传递给需要设备虚拟地址的设备侧接口或字段（如 `axcl.sys.munmap`、`axcl.sys.mflush_cache`、`axcl.sys.minvalidate_cache` 或 `axcl.rt.mem_map_dev_addr` 中的 `device_va`）。
 
 #### 2.6.4. 说明
 
@@ -307,7 +307,7 @@ ret = axcl.sys.mmap(phyaddr, size)
 
 ### 2.7. axcl.sys.mmap_cache
 
-将物理内存映射到可缓存的用户虚拟地址。映射由 /dev/axdev/ax_cmm 处理。输入物理范围可以是 CMM 管理的内存，也可以是不受 CMM 管理的任意有效 DDR 物理范围。
+将设备物理内存映射到可缓存的设备侧用户虚拟地址。映射在设备侧由 /dev/axdev/ax_cmm 处理。返回的虚拟地址属于设备侧进程地址空间，Host 侧不可直接解引用。输入物理范围可以是 CMM 管理的内存，也可以是不受 CMM 管理的任意有效 DDR 物理范围。
 
 #### 2.7.1. 函数
 
@@ -332,7 +332,7 @@ AX_VOID * AX_SYS_MmapCache(AX_U64 phyaddr, AX_U64 size);
 
 #### 2.7.3. 返回值
 
-- `ret`: *int* — 成功时返回有效虚拟地址；失败时返回 NULL。
+- `ret`: *int* — 成功时返回有效的设备侧用户虚拟地址；失败时返回 NULL。该地址不是 Host 虚拟地址，Host 侧不得直接解引用；仅可将其传递给需要设备虚拟地址的设备侧接口或字段（如 `axcl.sys.munmap`、`axcl.sys.mflush_cache`、`axcl.sys.minvalidate_cache` 或 `axcl.rt.mem_map_dev_addr` 中的 `device_va`）。
 
 #### 2.7.4. 说明
 
@@ -350,7 +350,7 @@ ret = axcl.sys.mmap_cache(phyaddr, size)
 
 ### 2.8. axcl.sys.mmap_fast
 
-通过快速映射路径，将物理内存映射到不可缓存的用户虚拟地址。对于 CMM 管理的内存，SDK 映射整个已分配内存块；若映射已存在，则复用它。对于不受管理的 DDR 内存，SDK 每次调用均映射指定物理范围。
+通过快速映射路径，将设备物理内存映射到不可缓存的设备侧用户虚拟地址。映射在设备侧执行，返回的虚拟地址属于设备侧进程地址空间，Host 侧不可直接解引用。对于 CMM 管理的内存，SDK 映射整个已分配内存块；若映射已存在，则复用它。对于不受管理的 DDR 内存，SDK 每次调用均映射指定物理范围。
 
 #### 2.8.1. 函数
 
@@ -375,7 +375,7 @@ AX_VOID * AX_SYS_MmapFast(AX_U64 phyaddr, AX_U64 size);
 
 #### 2.8.3. 返回值
 
-- `ret`: *int* — 成功时返回有效虚拟地址；失败时返回 NULL。
+- `ret`: *int* — 成功时返回有效的设备侧用户虚拟地址；失败时返回 NULL。该地址不是 Host 虚拟地址，Host 侧不得直接解引用；仅可将其传递给需要设备虚拟地址的设备侧接口或字段（如 `axcl.sys.munmap`、`axcl.sys.mflush_cache`、`axcl.sys.minvalidate_cache` 或 `axcl.rt.mem_map_dev_addr` 中的 `device_va`）。
 
 #### 2.8.4. 说明
 
@@ -393,7 +393,7 @@ ret = axcl.sys.mmap_fast(phyaddr, size)
 
 ### 2.9. axcl.sys.mmap_cache_fast
 
-通过快速映射路径，将物理内存映射到可缓存的用户虚拟地址。对于 CMM 管理的内存，SDK 映射整个已分配内存块；若映射已存在，则复用它。对于不受管理的 DDR 内存，SDK 每次调用均映射指定物理范围。
+通过快速映射路径，将设备物理内存映射到可缓存的设备侧用户虚拟地址。映射在设备侧执行，返回的虚拟地址属于设备侧进程地址空间，Host 侧不可直接解引用。对于 CMM 管理的内存，SDK 映射整个已分配内存块；若映射已存在，则复用它。对于不受管理的 DDR 内存，SDK 每次调用均映射指定物理范围。
 
 #### 2.9.1. 函数
 
@@ -418,7 +418,7 @@ AX_VOID * AX_SYS_MmapCacheFast(AX_U64 phyaddr, AX_U64 size);
 
 #### 2.9.3. 返回值
 
-- `ret`: *int* — 成功时返回有效虚拟地址；失败时返回 NULL。
+- `ret`: *int* — 成功时返回有效的设备侧用户虚拟地址；失败时返回 NULL。该地址不是 Host 虚拟地址，Host 侧不得直接解引用；仅可将其传递给需要设备虚拟地址的设备侧接口或字段（如 `axcl.sys.munmap`、`axcl.sys.mflush_cache`、`axcl.sys.minvalidate_cache` 或 `axcl.rt.mem_map_dev_addr` 中的 `device_va`）。
 
 #### 2.9.4. 说明
 
@@ -1541,7 +1541,7 @@ ret = axcl.sys.wake_unlock(mod_id)
 
 ### 2.36. axcl.sys.register_event_cb
 
-为模块注册休眠/唤醒事件回调函数。
+为模块注册休眠/唤醒事件回调函数。Host 不支持此接口。
 
 #### 2.36.1. 函数
 
@@ -1562,12 +1562,12 @@ AX_S32 AX_SYS_RegisterEventCb(const AX_MOD_ID_E ModId, NotifyEventCallback pFunc
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | mod_id | int | 模块 ID。 |
-| function | object | 回调函数。休眠前接收 AX_NOTIFY_EVENT_SLEEP，唤醒后接收 AX_NOTIFY_EVENT_WAKEUP。 |
+| function | object | 在支持此接口的平台上，回调函数在休眠前接收 AX_NOTIFY_EVENT_SLEEP，唤醒后接收 AX_NOTIFY_EVENT_WAKEUP。 |
 | data | int &#124; None | 传递给回调函数的用户数据。未使用时传入 NULL。 |
 
 #### 2.36.3. 返回值
 
-- `ret`: *int* — 成功。失败；返回 PWR 错误码。
+- `ret`: *int* — 在 Host 上返回 `AXCL_DEF_NATIVE_ERR(AXCL_ERR_UNSUPPORT)`。请勿在 Host 上调用此接口。
 
 #### 2.36.4. 说明
 
@@ -1585,7 +1585,7 @@ ret = axcl.sys.register_event_cb(mod_id, function, data)
 
 ### 2.37. axcl.sys.unregister_event_cb
 
-注销模块的休眠/唤醒事件回调函数。
+注销模块的休眠/唤醒事件回调函数。Host 不支持此接口。
 
 #### 2.37.1. 函数
 
@@ -1609,7 +1609,7 @@ AX_S32 AX_SYS_UnregisterEventCb(const AX_MOD_ID_E ModId);
 
 #### 2.37.3. 返回值
 
-- `ret`: *int* — 成功。失败；返回 PWR 错误码。
+- `ret`: *int* — 在 Host 上返回 `AXCL_DEF_NATIVE_ERR(AXCL_ERR_UNSUPPORT)`。请勿在 Host 上调用此接口。
 
 #### 2.37.4. 说明
 

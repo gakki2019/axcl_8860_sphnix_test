@@ -2,7 +2,7 @@
 
 ## 1. What is AXCL
 
-**AXCL** is a Host-side development kit for AXERA AI compute devices. With the C API, runtime libraries, device management tools, and sample programs provided by AXCL, applications can use AXERA hardware resources for deep learning inference, image processing, video encoding/decoding, and data movement.
+**AXCL** is a Host-side development kit for AXERA AI compute devices. With the C/Python APIs, runtime libraries, device management tools, and sample programs provided by AXCL, applications can use AXERA hardware resources for deep learning inference, image processing, video encoding/decoding, and data movement.
 
 From an application developer's perspective, AXCL hides the details of PCIe communication, device-side processes, kernel drivers, and hardware resource management between Host and Device. An application only needs to follow the API lifecycle: initialize the runtime, select a device, create contexts and streams, allocate memory, submit tasks, synchronize results, and release resources. AXCL then dispatches the compute or media workload to AXERA AI devices such as AX8860.
 
@@ -15,7 +15,7 @@ From an application developer's perspective, AXCL hides the details of PCIe comm
 
 The AXCL architecture can be summarized as follows:
 
-- **Application layer**: user applications, `ffmpeg`, `axstream`, etc.
+- **Application layer**: user applications, `ffmpeg`, GStreamer (`gst-axera`), etc.
 - **AXCL API layer**: provides the C API and wraps it to provide the Python API, serving as a unified entry for applications to access AXERA AI devices.
 - **Runtime capability layer**: provides core capabilities such as memory management, model inference, media processing, and runtime management.
 - **Communication and driver layer**: handles control messages, data transfer, DMA movement, and device status reporting between Host and Device.
@@ -35,7 +35,7 @@ Key capabilities include:
 - Querying device availability.
 - Synchronizing submitted tasks on a device.
 
-For details, see [System API](../develop/c/system_api.md) and [Device API](../develop/c/device_api.md).
+For details, see [System API](../develop/c/system_api.md), [Device API](../develop/c/device_api.md), and [Other API](../develop/c/other_api.md).
 
 ### 3.2. Contexts, Streams, and Events
 
@@ -59,7 +59,7 @@ Key capabilities include:
 - Allocating and freeing Device memory.
 - Allocating and freeing Host-side memory.
 - Querying memory capacity and pointer attributes.
-- Copying Host → Host, Host → Device, Device → Host, and Device → Device, including between two devices with peer access enabled.
+- Copying Host → Host, Host → Device, Device → Host, and Device → Device, including between two devices within the same card that have peer access enabled.
 - Supporting synchronous and asynchronous `memcpy`, `memset`, and `memcmp`.
 - Using streams to organize asynchronous memory operations and subsequent compute tasks.
 
@@ -71,11 +71,10 @@ The AXCL Engine API targets offline model inference. It provides model loading, 
 
 Typical capabilities include:
 
-- Initializing and finalizing the runtime engine.
 - Loading a model from a `.axmodel` file or from memory.
 - Querying model type, compiler version, and memory usage.
 - Querying input/output tensor names, indices, shapes, data types, and layouts.
-- Creating and destroying model execution contexts.
+- Creating model execution contexts (automatically released when the model is unloaded).
 - Setting input/output buffers.
 - Executing inference synchronously, or submitting inference tasks asynchronously to a stream.
 
@@ -88,13 +87,23 @@ In addition to the Runtime API, AXCL provides NATIVE API libraries on the Host. 
 - `sys`: system initialization, memory, resource pools, and other base capabilities.
 - `ive` / `ivps`: image processing, image preprocessing, and postprocessing.
 - `vdec` / `venc`: video decoding and video encoding.
+- `audio`: audio encoding, decoding, and processing capabilities.
 - `dmadim`: DMA copy, 2D copy, memset, checksum, and related data movement capabilities.
 
-These modules allow Host applications to use AXERA AI device capabilities in a way close to the device-side NATIVE SDK. They are suitable for transcoding, visual preprocessing, AI inference pre/post-processing, image enhancement, and video stream processing.
+These modules allow Host applications to use AXERA AI device capabilities in a way close to the Device-side NATIVE SDK. They are suitable for transcoding, visual preprocessing, AI inference pre/post-processing, image enhancement, and video stream processing.
 
-### 3.6. Device Status and Auxiliary Tools
+### 3.6. Multi-Device Communication and Custom Extensions
 
-AXCL provides the `axcl-smi` command-line tool for viewing device and process status. It shows driver and firmware versions, the device list, temperature, CPU/NPU utilization, memory usage, CMM usage, and the processes using each device, so you can quickly check whether the runtime environment works. It can also transfer files to and from a device, run a shell command on a device, and collect device logs.
+In addition to inference and media processing, AXCL provides extensions for multi-device collaboration and custom workloads:
+
+- **Collective Communication (AXCCL)**: provides AllReduce, AllGather, ReduceScatter, Broadcast, AllToAll, and Send/Recv collective and point-to-point operations across devices in the same reachable C2C domain (within the same card). See [Collective Communication](../develop/arch/collective.md) and [AXCCL API](../develop/c/axccl_api.md).
+- **Symmetric Shared Memory (AXSHMEM)**: provides symmetric heap allocation, one-sided Put/Get, signal synchronization, and barriers for fine-grained communication across devices in the same reachable C2C domain (within the same card). See [Symmetric Shared Memory](../develop/arch/shmem.md) and [AXSHMEM API](../develop/c/axshmem_api.md).
+- **CPU Kernel**: loads and runs custom pre- or post-processing operators on the Device ARM64 CPU in stream order. See [CPU Kernel](../develop/arch/cpu_kernel.md) and [CPU Kernel API](../develop/c/cpu_kernel_api.md).
+- **Userworker**: runs custom Device-side processes that exchange messages with the Host. See [Userworker API](../develop/c/userworker_api.md).
+
+### 3.7. Device Status and Auxiliary Tools
+
+AXCL provides the `axcl-smi` command-line tool for viewing device and process status. It shows driver and firmware versions, the device list, temperature, CPU/NPU utilization, memory usage, CMM usage, and the processes using each device, so you can quickly check whether the runtime environment works. It can also inspect card topology, check and update the onboard SPL firmware of PCIe accelerator cards online, transfer files between the Host and a Device, run a shell command on a Device, and collect device logs.
 
 AXCL also provides minidump support, logging, sample programs, and test programs for development, debugging, and issue diagnosis.
 
@@ -126,7 +135,7 @@ AXCL is suitable for the following Host-side applications:
 
 Continue with the following topics:
 
-1. Read [Install](install/index.md) to install the driver, runtime, and tools.
+1. Read the [Installation Guide](install/index.md) to install the driver, runtime, and tools.
 2. Read [Quick Start](quick_start.md) to verify device availability with `axcl-smi` and `axcl_run_model`.
 3. Read the [C API Index](../develop/c/index.rst) and choose the system, device, memory, stream, event, or engine APIs based on your use case.
-4. Read [System Architecture](../develop/arch/system.md) to understand the layering between AXCL, the Host, the driver, and the Device.
+4. Read [System Architecture](../develop/arch/system.md) to understand the layering of AXCL across the Host, the driver, and the Device.

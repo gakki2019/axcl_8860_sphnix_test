@@ -11,7 +11,7 @@
 - [axclrtEngineExecuteAsync](#axclrtEngineExecuteAsync): Submit a model inference task to a Stream.
 - [axclrtEngineExecuteAsyncV2](#axclrtEngineExecuteAsyncV2): Submit a model inference task to a Stream and run it on the Native asynchronous engine.
 - [axclrtEngineExecuteV2](#axclrtEngineExecuteV2): Submit complete IO bindings and execute synchronously on the default Stream.
-- [axclrtEngineFinalize](#axclrtEngineFinalize): Deinitialize Engine on the device associated with the current Context.
+- [axclrtEngineFinalize](#axclrtEngineFinalize): Deprecated compatibility no-op; Engine is deinitialized automatically by the device worker.
 - [axclrtEngineGetAffinity](#axclrtEngineGetAffinity): Get the NPU-core affinity mask of a loaded model.
 - [axclrtEngineGetContextAffinity](#axclrtEngineGetContextAffinity): Get affinity for one Engine Context; this operation is currently unsupported.
 - [axclrtEngineGetIOInfo](#axclrtEngineGetIOInfo): Create a Host-side metadata object describing a loaded model's inputs and outputs.
@@ -43,9 +43,11 @@
 - [axclrtEngineGetUsageFromMem](#axclrtEngineGetUsageFromMem): Get Engine memory usage for model data stored in Device memory.
 - [axclrtEngineGetUsageFromModelId](#axclrtEngineGetUsageFromModelId): Get Engine memory usage for a loaded model.
 - [axclrtEngineGetVNpuKind](#axclrtEngineGetVNpuKind): Get the VNPU mode of Engine on the current Context's device.
-- [axclrtEngineInit](#axclrtEngineInit): Initialize Engine on the device associated with the calling thread's current Context.
+- [axclrtEngineInit](#axclrtEngineInit): Deprecated compatibility no-op; Engine is initialized automatically by the device worker.
 - [axclrtEngineLoadFromFile](#axclrtEngineLoadFromFile): Load an offline model from a Host file into Engine on the current device.
+- [axclrtEngineLoadFromHostMem](#axclrtEngineLoadFromHostMem): Load an offline model from Host memory into Engine on the current device.
 - [axclrtEngineLoadFromMem](#axclrtEngineLoadFromMem): Load an offline model from Device memory into Engine on the current device.
+- [axclrtEngineRunAsync](#axclrtEngineRunAsync): Asynchronously submit a model inference on an ordered Runtime Stream without an Engine Context.
 - [axclrtEngineSetAffinity](#axclrtEngineSetAffinity): Set the NPU-core affinity mask of a loaded model.
 - [axclrtEngineSetContextAffinity](#axclrtEngineSetContextAffinity): Set affinity for one Engine Context; this operation is currently unsupported.
 - [axclrtEngineSetDynamicBatchSize](#axclrtEngineSetDynamicBatchSize): Store the dynamic batch size used for later execution with an IO binding object.
@@ -76,7 +78,7 @@ AXCL_EXPORT axclError axclrtEngineCreateContext(uint64_t modelId, uint64_t *cont
 | Name | Direction | Description |
 |---|---|---|
 | modelId | in | Loaded model ID. |
-| contextId | out | Receives the created Engine Context ID. Must not be NULL. |
+| contextId | out | Receives the nonzero Engine Context ID on success. Must not be NULL. |
 
 #### Returns
 
@@ -85,7 +87,7 @@ AXCL_EXPORT axclError axclrtEngineCreateContext(uint64_t modelId, uint64_t *cont
 
 #### Note
 
-A model can have multiple Engine Contexts, each with independent execution state. There is no separate destroy function; Engine Context IDs become invalid when the model is unloaded with [axclrtEngineUnload](#axclrtEngineUnload). This API is unrelated to the runtime Context type used by [axclrtCreateContext](context_api.md#axclrtCreateContext).
+A model can have multiple Engine Contexts, each with independent execution state. There is no separate destroy function; Engine Context IDs become invalid when the model is unloaded with [axclrtEngineUnload](#axclrtEngineUnload). This API is unrelated to the runtime Context type used by [axclrtCreateContext](context_api.md#axclrtCreateContext). On failure, `contextId` is left unchanged; a failure after the request is sent does not confirm whether the Device created the context.
 
 #### Remark
 
@@ -238,7 +240,9 @@ AXCL_EXPORT axclError axclrtEngineExecute(uint64_t modelId, uint64_t contextId, 
 
 #### Note
 
-The caller must bind valid buffers of the required sizes and keep the model, Engine Context, IO object, and Device buffers valid until this function returns. Every input and output in `io` must be bound to Device memory on the same device as the default Stream; otherwise the function fails without sending the request.
+- The caller must bind valid buffers of the required sizes and keep the model, Engine Context, IO object, and Device buffers valid until this function returns. Every input and output in `io` must be bound to Device memory on the same device as the default Stream; otherwise the function fails without sending the request.
+- Errors raised on the Device are returned unchanged; decode them with [axclrtGetErrorString](other_api.md#axclrtGetErrorString). Other synchronous Engine APIs that wait for a Device response return Device errors the same way. Asynchronous Engine APIs report Device execution errors through Stream synchronization, as documented for those APIs.
+- Buffers registered with [axclrtMemMapDevAddr](memory_api.md#axclrtMemMapDevAddr) can be bound as inputs or outputs if they pass the Host checks for physical address, registered range, and device ownership. Keep the registration and underlying memory valid until this function returns. When migrating to [axclrtEngineExecuteV2](#axclrtEngineExecuteV2) or [axclrtEngineExecuteAsyncV2](#axclrtEngineExecuteAsyncV2), use Runtime-allocated or IPC-imported buffers. Both V2 APIs reject external registrations on the Host because their cache attributes are unknown.
 
 <br>
 
@@ -290,7 +294,7 @@ AXCL_EXPORT axclError axclrtEngineExecuteAsync(uint64_t modelId, uint64_t contex
 
 Submit a model inference task to a Stream and run it on the Native asynchronous engine.
 
-Unlike [axclrtEngineExecuteAsync](#axclrtEngineExecuteAsync), the Stream does not wait for the inference: once the Native engine accepts the task, the Stream goes on with its next commands while the inference runs.
+Unlike [axclrtEngineExecuteAsync](#axclrtEngineExecuteAsync), the inference does not hold the Stream: once the Native engine accepts the task, further ExecuteAsyncV2 calls on the Stream are submitted while it runs, and other commands wait for it on the Device.
 
 #### Function
 
@@ -316,7 +320,8 @@ AXCL_EXPORT axclError axclrtEngineExecuteAsyncV2(uint64_t modelId, uint64_t cont
 #### Note
 
 - Models with more than one shape group are not supported; the Native engine rejects them, and the error is returned by the next [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream) on `stream`.
-- Later commands on `stream` do not wait for this inference. A command that reads its outputs must be ordered after it explicitly: record an Event after this call and make the reading Stream, which may be `stream` itself, wait for it with [axclrtStreamWaitEvent](event_api.md#axclrtStreamWaitEvent), or synchronize on the Host first.
+- Later commands on `stream` are ordered after this inference on the Device. A command other than ExecuteAsyncV2 and [axclrtRecordEvent](event_api.md#axclrtRecordEvent), for example an output copy with [axclrtMemcpyAsync](memory_api.md#axclrtMemcpyAsync), starts only after every inference submitted before it on `stream` has finished, so no Event or Host synchronization is needed between them. Consecutive ExecuteAsyncV2 calls on `stream` stay in flight together.
+- The Host calls do not wait. Before reading Host memory written by such a copy, wait for the copy, for example with an Event recorded after it or [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream). A command on another Stream that reads the outputs must wait with [axclrtStreamWaitEvent](event_api.md#axclrtStreamWaitEvent) for an Event recorded on `stream` after this call.
 - An Event recorded on `stream` after this call completes only when this inference has finished, and [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream) returns only when it has finished. Event completion does not mean the inference succeeded; its error is returned by the next [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream) or [axclrtSynchronizeStreamWithTimeout](stream_api.md#axclrtSynchronizeStreamWithTimeout) on `stream`, including a rejection by the Native engine.
 - Exception: if the Device cannot obtain its Context or Stream for the request, for example because it is out of resources, the request is discarded without running and no error is reported by the later synchronization.
 - Inferences on the same Stream and Engine Context run one after another. Using one Engine Context on several Streams at the same time requires the application to order them with Events.
@@ -364,7 +369,7 @@ AXCL_EXPORT axclError axclrtEngineExecuteV2(uint64_t modelId, uint64_t contextId
 
 #### Note
 
-No CreateIO or SetBuffer calls are needed. Descriptor arrays and Device buffers must remain valid until return. Buffers must belong to the default Stream's device. This call does not allocate or copy tensor data and does not take ownership of any caller memory. Each buffer must use phyAddr=0 and a nonnull RT Token-VA in pVirAddr. Host resolves addresses, bounds and device ownership from the Token. Nonzero phyAddr and invalid Tokens return AXCL_ERR_ENGINE_ILLEGAL_PARAM. RT allocations and IPC imports are accepted; axclrtMemMapDevAddr Tokens are unsupported because their cache attributes are unknown. A Token with no Device VA requires model/Engine support for physical-only IO. Custom pStride/nStrideSize and pIoSetting are currently unsupported and must be NULL/0. nSize is a positive uint32 byte count. Retain RT handles for memory operations and buffer lifetime. Neither Token-VA nor Device VA may be dereferenced on Host. RT model/Context handles remain unchanged. This Token convention is specific to RT V2: do not pass Token descriptors directly to Native Engine. The axcl_test_rtengine cases axclrtEngineV2Test.* provide runnable examples and output comparisons. The optional DISABLED_LatencyComparison case compares fixed IO and repeated binding in C++.
+No CreateIO or SetBuffer calls are needed. Descriptor arrays and Device buffers must remain valid until return. Buffers must belong to the default Stream's device. This call does not allocate or copy tensor data and does not take ownership of any caller memory. Each buffer must use phyAddr=0 and a nonnull RT Token-VA in pVirAddr. Host resolves addresses, bounds and device ownership from the Token. Nonzero phyAddr and invalid Tokens are rejected. RT allocations and IPC imports are accepted; axclrtMemMapDevAddr Tokens are unsupported because their cache attributes are unknown. A Token with no Device VA requires model/Engine support for physical-only IO. Custom pStride/nStrideSize and pIoSetting are currently unsupported and must be NULL/0. nSize is a positive uint64 byte capacity including all batches. Retain RT handles for memory operations and buffer lifetime. Neither Token-VA nor Device VA may be dereferenced on Host. RT model/Context handles remain unchanged. This Token convention is specific to RT V2: do not pass Token descriptors directly to Native Engine. The axcl_test_rtengine cases axclrtEngineV2Test.* provide runnable examples and output comparisons. The optional DISABLED_LatencyComparison case compares fixed IO and repeated binding in C++.
 
 <br>
 
@@ -372,7 +377,7 @@ No CreateIO or SetBuffer calls are needed. Descriptor arrays and Device buffers 
 
 ### axclrtEngineFinalize
 
-Deinitialize Engine on the device associated with the current Context.
+Deprecated compatibility no-op; Engine is deinitialized automatically by the device worker.
 
 #### Function
 
@@ -386,14 +391,13 @@ N/A
 
 #### Returns
 
-- `AXCL_SUCC`: Engine was deinitialized successfully.
-- `others`: Failure.
+- `AXCL_SUCC`: Always returned.
 
 #### Note
 
-- Complete all asynchronous inference and unload all models before deinitializing Engine. The function fails if Engine is not initialized, or if models are still loaded when the last paired call is made.
-- Initialization is counted per device in each Host process. If [axclrtEngineInit](#axclrtEngineInit) succeeded more than once, Engine remains initialized until this function has been called the same number of times.
-- After deinitialization, model and Engine Context IDs from this device must no longer be used. Host-side IO metadata and binding objects remain owned by the caller and must still be destroyed with their corresponding destroy functions.
+- Deprecated: retained for source and binary compatibility only. New code does not need to call this function.
+- The device worker manages Engine lifecycle automatically and deinitializes Engine when the worker exits.
+- This function does not send a request to the Device, does not unload models, and does not destroy Host-side IO metadata or binding objects. Callers must still unload models with [axclrtEngineUnload](#axclrtEngineUnload) and destroy Host-side IO objects and explicit Streams with their corresponding destroy functions before releasing the device.
 
 <br>
 
@@ -485,7 +489,7 @@ AXCL_EXPORT axclError axclrtEngineGetIOInfo(uint64_t modelId, axclrtEngineIOInfo
 
 #### Note
 
-Destroy the returned handle with [axclrtEngineDestroyIOInfo](#axclrtEngineDestroyIOInfo). Tensor-name pointers returned from this object remain valid only until the handle is destroyed.
+On failure, the output value pointed to by `ioInfo` is left unchanged. Destroy the returned handle with [axclrtEngineDestroyIOInfo](#axclrtEngineDestroyIOInfo). Tensor-name pointers returned from this object remain valid only until the handle is destroyed. The Worker rejects tensor metadata that cannot be encoded, including shapes with more than eight dimensions.
 
 #### Remark
 
@@ -515,7 +519,8 @@ AXCL_EXPORT axclError axclrtEngineGetIOInfoV2(uint64_t modelId, AX_ENGINE_IO_INF
 
 #### Returns
 
-- AXCL_SUCC on success; an error code otherwise.
+- `AXCL_SUCC`: The tensor metadata was returned successfully.
+- `others`: Failure.
 
 #### Note
 
@@ -619,7 +624,7 @@ Get the data type of an input tensor.
 #### Function
 
 ```c
-AXCL_EXPORT axclError axclrtEngineGetInputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, axclrtEngineDataType *type);
+AXCL_EXPORT axclError axclrtEngineGetInputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, AX_ENGINE_DATA_TYPE_T *type);
 ```
 
 #### Parameters
@@ -746,7 +751,7 @@ AXCL_EXPORT uint64_t axclrtEngineGetInputSizeByIndex(axclrtEngineIOInfo ioInfo, 
 
 #### Returns
 
-- Required size in bytes. On failure, returns an encoded error value and sets the last error.
+- Required size in bytes, or 0 on failure. Call [axclrtGetLastError](other_api.md#axclrtGetLastError) immediately to distinguish a valid zero result from a failure.
 
 <br>
 
@@ -771,6 +776,10 @@ AXCL_EXPORT const char* axclrtEngineGetModelCompilerVersion(uint64_t modelId);
 #### Returns
 
 - A thread-local, null-terminated version string on success; NULL on failure. The pointer may be overwritten by a later call in the same thread and must not be freed by the caller.
+
+#### Note
+
+On failure, call [axclrtGetLastError](other_api.md#axclrtGetLastError) to retrieve the error code.
 
 <br>
 
@@ -881,7 +890,7 @@ AXCL_EXPORT uint32_t axclrtEngineGetNumInputs(axclrtEngineIOInfo ioInfo);
 
 #### Returns
 
-- Number of inputs. If `ioInfo` is NULL, the return value is an encoded error value and [axclrtGetLastError](other_api.md#axclrtGetLastError) reports the failure.
+- Number of inputs, or 0 on failure. Call [axclrtGetLastError](other_api.md#axclrtGetLastError) immediately to distinguish a valid zero result from a failure.
 
 <br>
 
@@ -905,7 +914,7 @@ AXCL_EXPORT uint32_t axclrtEngineGetNumOutputs(axclrtEngineIOInfo ioInfo);
 
 #### Returns
 
-- Number of outputs. If `ioInfo` is NULL, the return value is an encoded error value and [axclrtGetLastError](other_api.md#axclrtGetLastError) reports the failure.
+- Number of outputs, or 0 on failure. Call [axclrtGetLastError](other_api.md#axclrtGetLastError) immediately to distinguish a valid zero result from a failure.
 
 <br>
 
@@ -1005,7 +1014,7 @@ Get the data type of an output tensor.
 #### Function
 
 ```c
-AXCL_EXPORT axclError axclrtEngineGetOutputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, axclrtEngineDataType *type);
+AXCL_EXPORT axclError axclrtEngineGetOutputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, AX_ENGINE_DATA_TYPE_T *type);
 ```
 
 #### Parameters
@@ -1132,7 +1141,7 @@ AXCL_EXPORT uint64_t axclrtEngineGetOutputSizeByIndex(axclrtEngineIOInfo ioInfo,
 
 #### Returns
 
-- Required size in bytes. On failure, returns an encoded error value and sets the last error.
+- Required size in bytes, or 0 on failure. Call [axclrtGetLastError](other_api.md#axclrtGetLastError) immediately to distinguish a valid zero result from a failure.
 
 <br>
 
@@ -1283,7 +1292,7 @@ AXCL_EXPORT axclError axclrtEngineGetVNpuKind(axclrtEngineVNpuKind *npuKind);
 
 #### Note
 
-Engine must already be initialized on the device.
+The device worker initializes Engine automatically with [AXCL_VNPU_DISABLE](reference/enum.md#AXCL_VNPU_DISABLE) when the device is activated.
 
 <br>
 
@@ -1291,7 +1300,7 @@ Engine must already be initialized on the device.
 
 ### axclrtEngineInit
 
-Initialize Engine on the device associated with the calling thread's current Context.
+Deprecated compatibility no-op; Engine is initialized automatically by the device worker.
 
 #### Function
 
@@ -1303,17 +1312,18 @@ AXCL_EXPORT axclError axclrtEngineInit(axclrtEngineVNpuKind npuKind);
 
 | Name | Direction | Description |
 |---|---|---|
-| npuKind | in | VNPU mode used to initialize the device Engine. |
+| npuKind | in | Ignored. |
 
 #### Returns
 
-- `AXCL_SUCC`: Engine was initialized successfully.
-- `others`: Failure.
+- `AXCL_SUCC`: Always returned.
 
 #### Note
 
-- Call this function after establishing a current Context and before using other Engine APIs on that device. Pair each successful initialization with [axclrtEngineFinalize](#axclrtEngineFinalize) before releasing the device.
-- Calling this function again while Engine is initialized succeeds only if `npuKind` matches the active VNPU mode; a different mode fails. The supported VNPU modes depend on the device.
+- Deprecated: retained for source and binary compatibility only. New code does not need to call this function.
+- The device worker automatically initializes Engine with [AXCL_VNPU_DISABLE](reference/enum.md#AXCL_VNPU_DISABLE) when activated and deinitializes it when the worker exits.
+- This function does not send a request to the Device and ignores `npuKind`.
+- Requires a matching AX8860 Device Worker that initializes Engine during startup.
 
 <br>
 
@@ -1344,6 +1354,37 @@ AXCL_EXPORT axclError axclrtEngineLoadFromFile(const char *modelPath, uint64_t *
 #### Note
 
 This function reads the file, temporarily allocates Device memory, copies the model to the device, loads it, and releases the temporary allocation before returning. Unload the returned model ID with [axclrtEngineUnload](#axclrtEngineUnload).
+
+<br>
+
+<a id="axclrtEngineLoadFromHostMem"></a>
+
+### axclrtEngineLoadFromHostMem
+
+Load an offline model from Host memory into Engine on the current device.
+
+#### Function
+
+```c
+AXCL_EXPORT axclError axclrtEngineLoadFromHostMem(const void *model, uint64_t modelSize, uint64_t *modelId);
+```
+
+#### Parameters
+
+| Name | Direction | Description |
+|---|---|---|
+| model | in | Host model data in memory allocated by malloc or axclrtMallocHost. Must not be NULL. |
+| modelSize | in | Model data size in bytes, in the range [1, UINT32_MAX]. |
+| modelId | out | Receives the model ID on success. Must not be NULL. |
+
+#### Returns
+
+- `AXCL_SUCC`: The model was loaded successfully.
+- `others`: Failure.
+
+#### Note
+
+Keep the Host buffer valid and unmodified until this synchronous call returns. Before it returns, do not destroy the current Runtime Context, close its device, or call [axclFinalize](system_api.md#axclFinalize). The Worker frees the Device model buffer in [axclrtEngineUnload](#axclrtEngineUnload) after successfully destroying the model handle. Engine V3 may copy weights it cannot reuse in place. Requires a matching Host Runtime and AX8860 Device Worker with Engine V3 support. Do not call this function from a Runtime API callback that the current default Stream is waiting for.
 
 <br>
 
@@ -1378,6 +1419,47 @@ AXCL_EXPORT axclError axclrtEngineLoadFromMem(const void *model, uint64_t modelS
 
 <br>
 
+<a id="axclrtEngineRunAsync"></a>
+
+### axclrtEngineRunAsync
+
+Asynchronously submit a model inference on an ordered Runtime Stream without an Engine Context.
+
+#### Function
+
+```c
+AXCL_EXPORT axclError axclrtEngineRunAsync(uint64_t modelId, const AX_ENGINE_IO_T *io, const axclrtEngineStreamRunOptions *options, axclrtStream stream);
+```
+
+#### Parameters
+
+| Name | Direction | Description |
+|---|---|---|
+| modelId | in | Loaded model ID. |
+| io | in | Caller-owned complete IO descriptor with RT Token-VAs (phyAddr=0). Must not be NULL. |
+| options | in | Optional per-submission attributes and shape-group options; pass NULL for defaults (group 0, READ inputs, WRITE outputs, memory attributes resolved from Token-VAs). |
+| stream | in | Explicit Runtime Stream created by [axclrtCreateStream](stream_api.md#axclrtCreateStream) that binds 1:1 to a Worker-managed Native Engine Stream and coordinates ordering, synchronization, and Events. Must not be NULL. |
+
+#### Returns
+
+- `AXCL_SUCC`: The inference request was submitted asynchronously.
+- `others`: Local parameter or Token-VA validation failure.
+
+#### Note
+
+- Do not mix [axclrtEngineRunAsync](#axclrtEngineRunAsync) and legacy context-based calls ([axclrtEngineExecuteAsyncV2](#axclrtEngineExecuteAsyncV2)) on the same `stream`.
+- Destroy every `stream` used with [axclrtEngineRunAsync](#axclrtEngineRunAsync) via [axclrtDestroyStream](stream_api.md#axclrtDestroyStream) before destroying its Context or releasing the device.
+- The Worker lazily creates and binds the underlying Native Engine Stream on the first [axclrtEngineRunAsync](#axclrtEngineRunAsync) call on `stream`, keeping legacy and memory-only streams unaffected.
+- Descriptors (`io` and `options`) may be reused on return; Device memory allocations and `modelId` must stay valid until all Streams using them are synchronized (same lifecycle contract as [axclrtEngineExecuteAsyncV2](#axclrtEngineExecuteAsyncV2)).
+
+#### Remark
+
+- [axclrtCreateStream](stream_api.md#axclrtCreateStream)
+- [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream)
+- [axclrtDestroyStream](stream_api.md#axclrtDestroyStream)
+
+<br>
+
 <a id="axclrtEngineSetAffinity"></a>
 
 ### axclrtEngineSetAffinity
@@ -1401,6 +1483,10 @@ AXCL_EXPORT axclError axclrtEngineSetAffinity(uint64_t modelId, axclrtEngineSet 
 
 - `AXCL_SUCC`: The affinity was set successfully.
 - `others`: Failure.
+
+#### Note
+
+A failure after the request is sent does not confirm whether the Device affinity changed.
 
 #### Remark
 
@@ -1489,7 +1575,7 @@ AXCL_EXPORT axclError axclrtEngineSetInputBufferByIndex(axclrtEngineIO io, uint3
 | io | in | Valid IO binding handle. |
 | index | in | Input index, starting at 0. Must be less than the number of inputs. |
 | dataBuffer | in | Device memory handle to bind. Must not be NULL. |
-| size | in | Bound buffer size in bytes. Must be greater than 0. |
+| size | in | Bound buffer size in bytes, must be greater than zero. |
 
 #### Returns
 
@@ -1521,7 +1607,7 @@ AXCL_EXPORT axclError axclrtEngineSetInputBufferByName(axclrtEngineIO io, const 
 | io | in | Valid IO binding handle. |
 | name | in | Input tensor name. Must not be NULL and must match an input of `io`. |
 | dataBuffer | in | Device memory handle to bind. Must not be NULL. |
-| size | in | Bound buffer size in bytes. Must be greater than 0. |
+| size | in | Bound buffer size in bytes, must be greater than zero. |
 
 #### Returns
 
@@ -1553,7 +1639,7 @@ AXCL_EXPORT axclError axclrtEngineSetOutputBufferByIndex(axclrtEngineIO io, uint
 | io | in | Valid IO binding handle. |
 | index | in | Output index, starting at 0. Must be less than the number of outputs. |
 | dataBuffer | in | Device memory handle to bind. Must not be NULL. |
-| size | in | Bound buffer size in bytes. Must be greater than 0. |
+| size | in | Bound buffer size in bytes, must be greater than zero. |
 
 #### Returns
 
@@ -1585,7 +1671,7 @@ AXCL_EXPORT axclError axclrtEngineSetOutputBufferByName(axclrtEngineIO io, const
 | io | in | Valid IO binding handle. |
 | name | in | Output tensor name. Must not be NULL and must match an output of `io`. |
 | dataBuffer | in | Device memory handle to bind. Must not be NULL. |
-| size | in | Bound buffer size in bytes. Must be greater than 0. |
+| size | in | Bound buffer size in bytes, must be greater than zero. |
 
 #### Returns
 
@@ -1623,4 +1709,4 @@ AXCL_EXPORT axclError axclrtEngineUnload(uint64_t modelId);
 
 #### Note
 
-Ensure that no synchronous or asynchronous execution still uses the model or an Engine Context created from it. After this function succeeds, `modelId` and all Engine Context IDs created for the model are invalid and must no longer be used.
+Ensure that no synchronous or asynchronous execution still uses the model or an Engine Context created from it. After this function succeeds, `modelId` and all Engine Context IDs created for the model are invalid and must no longer be used. For a model loaded by [axclrtEngineLoadFromHostMem](#axclrtEngineLoadFromHostMem), the Device buffer is freed after the handle is destroyed. If that free fails, the function reports a failure, but the model and Engine Context IDs are already invalid. A failure after the request is sent does not confirm whether the Device unloaded the model.

@@ -24,6 +24,8 @@
 - [axclrtMemcpy2d](#axclrtMemcpy2d)：在 Host 与设备内存之间同步复制一个二维矩形区域。
 - [axclrtMemcpy2dAsync](#axclrtMemcpy2dAsync)：将 Host 与设备内存之间的二维矩形复制操作异步提交到指定的 Stream。
 - [axclrtMemcpyAsync](#axclrtMemcpyAsync)：将 Host 或设备内存复制操作异步提交到指定的 Stream。
+- [axclrtMemcpyBatch](#axclrtMemcpyBatch)：通过一次调用在 Host 与设备内存之间复制多个互相独立的内存段。
+- [axclrtMemcpyBatchAsync](#axclrtMemcpyBatchAsync)：将一批互相独立的内存复制操作异步提交到指定的 Stream。
 - [axclrtMemset](#axclrtMemset)：同步将设备内存中的字节设置为指定值。
 - [axclrtMemsetAsync](#axclrtMemsetAsync)：将设备内存设置操作异步提交到指定的 Stream。
 - [axclrtPointerGetAttributes](#axclrtPointerGetAttributes)：获取内存分配属性。
@@ -60,6 +62,10 @@ AXCL_EXPORT axclError axclrtFree(void *devPtr);
 - 本函数可以释放由 [axclrtMalloc](#axclrtMalloc) 或 [axclrtMallocCached](#axclrtMallocCached) 分配的设备内存，以及通过 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 导入的本地虚拟地址映射。必须传入内存分配的基地址句柄，内部指针会被拒绝。
 - 对于导入的内存（[axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey)），本函数只释放本地虚拟地址映射，不释放 Producer 进程分配的底层 Device 物理内存。
 - 对于本进程分配的设备内存，调用线程必须将拥有该内存的设备所对应的 Context 设为当前 Context。对于导入的内存，不需要当前 Context。
+- 释放本进程分配的内存前，本函数会删除其 IPC 导出 Key 和 Producer 引用（如果存在）。旧 Key 不能再次导入，包括物理地址被复用之后。Consumer 的 IPC 引用和导入句柄不会被撤销，仍须分别调用 Close 和 Free 清理。
+- Producer 必须等待所有 Consumer 使用结束。自动撤销 Key 不会同步 Consumer，也不能保证其已有句柄在物理内存释放后仍可安全使用。
+- Producer 仍可在 Free 前显式调用 [axclrtIpcMemClose](#axclrtIpcMemClose)。自动撤销后再次 Close 旧 Key 会失败，除非调用者仍持有导入引用。若撤销成功后远端内存释放失败，导出登记不会恢复；若撤销失败，本函数不会释放物理内存。
+- 释放本进程分配的内存需要配套支持 IPC 导出撤销的 Runtime 驱动。
 - 本函数成功后，`devPtr` 失效，不能再次使用。
 
 #### 2.1.5. 参考
@@ -166,7 +172,7 @@ AXCL_EXPORT axclError axclrtIpcMemClose(const char *key);
 
 #### 2.4.4. 说明
 
-- Producer 进程（调用 [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey) 的进程）和 Consumer 进程（调用 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 的进程）都必须调用本函数，释放各自的 IPC 引用。
+- Producer 进程（调用 [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey) 的进程）和 Consumer 进程（调用 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 的进程）应在释放句柄前调用本函数清理 IPC 引用。Producer 调用 [axclrtFree](#axclrtFree) 也会删除尚未关闭的导出引用；Consumer 仍须为每次导入调用本函数。
 - 调用进程未持有 `key` 的 IPC 引用时，本函数失败。
 - 每次调用释放一个 IPC 引用。多次导入 `key` 的进程必须针对每次导入各调用一次本函数。如果该进程同时也导出了 `key`，则先释放其导入引用，再释放其导出引用。
 - Producer 进程关闭 `key` 后，新的 `key` 导入请求会失败。
@@ -962,19 +968,126 @@ AXCL_EXPORT axclError axclrtMemcpyAsync(void *dstPtr, const void *srcPtr, size_t
 
 <br>
 
+<a id="axclrtMemcpyBatch"></a>
+
+### 2.23. axclrtMemcpyBatch
+
+通过一次调用在 Host 与设备内存之间复制多个互相独立的内存段。
+
+第 i 段把 `sizes[i]` 字节从 `srcs[i]` 复制到 `dsts[i]`。`dsts`、`srcs`、`sizes` 是三个长度为 `numBatches` 的并行数组。每段内存位于何处由 `attrs` 声明：第 k 项作用于第 `attrsIndexes[k]` 段到第 `attrsIndexes[k + 1]` - 1 段，最后一项一直作用到第 `numBatches` - 1 段。例如 `numBatches` 为 8、`attrsIndexes` 为 {0, 3}、`numAttrs` 为 2 时，`attrs[0]` 作用于第 0 ~ 2 段，`attrs[1]` 作用于第 3 ~ 7 段。
+
+#### 2.23.1. 函数
+
+```c
+AXCL_EXPORT axclError axclrtMemcpyBatch(void **dsts, void **srcs, size_t *sizes, size_t numBatches, axclrtMemcpyBatchAttr *attrs, size_t *attrsIndexes, size_t numAttrs);
+```
+
+#### 2.23.2. 参数
+
+| 名称 | 方向 | 说明 |
+|---|---|---|
+| dsts | out | 长度为 `numBatches` 的目标地址数组，每一项的含义由 `attrs` 中对应的声明决定。 |
+| srcs | in | 长度为 `numBatches` 的源地址数组，每一项的含义由 `attrs` 中对应的声明决定。 |
+| sizes | in | 长度为 `numBatches` 的字节数数组，某一项为 0 表示完全跳过该段。 |
+| numBatches | in | 分段数，取值范围 1 ~ 256。 |
+| attrs | in | 长度为 `numAttrs` 的内存位置声明数组。 |
+| attrsIndexes | in | 长度为 `numAttrs` 的分段下标数组，下标相对上述未经修改的数组。`attrsIndexes[0]` 必须为 0，各项必须严格递增，最后一项必须小于 `numBatches`。 |
+| numAttrs | in | `attrs` 与 `attrsIndexes` 的项数，取值范围 1 ~ `numBatches`。 |
+
+#### 2.23.3. 返回值
+
+- `AXCL_SUCC`：所有分段均复制成功。
+- `AXCL_ERR_RT_UNSUPPORT`：存在 Host-to-Host 或 Device-to-Device 的分段。
+- 其他错误：失败。
+
+#### 2.23.4. 说明
+
+- 整批只能是一个方向，Host-to-Device 或 Device-to-Host，并且每一段的设备端内存都必须属于调用线程当前 Context 所属的设备。声明的位置必须与指针的实际类型一致：[axclrtMallocHost](#axclrtMallocHost) 分配的内存为 [AXCL_MEM_LOCATION_TYPE_HOST](reference/enum.md#AXCL_MEM_LOCATION_TYPE_HOST)，malloc 等普通内存为 [AXCL_MEM_LOCATION_TYPE_UNREGISTERED](reference/enum.md#AXCL_MEM_LOCATION_TYPE_UNREGISTERED)，[axclrtMalloc](#axclrtMalloc) 或 [axclrtMallocCached](#axclrtMallocCached) 分配的内存为 [AXCL_MEM_LOCATION_TYPE_DEVICE](reference/enum.md#AXCL_MEM_LOCATION_TYPE_DEVICE)。三者不可互换。`id` 只对 Device 位置有意义，表示虚拟 Device ID。
+- 本版本不支持 Host-to-Host 和 Device-to-Device。
+- 各分段互相独立，可以并发、乱序执行。任意两段的目标范围不能重叠，目标范围也不能与任何源范围重叠，否则结果未定义。runtime 不做这项检查，因为两两比较的代价是 O(n^2)。
+- 每一段的设备端范围必须完整落在同一块由 [axclrtMalloc](#axclrtMalloc) 或 [axclrtMallocCached](#axclrtMallocCached) 分配的内存之内。
+- `sizes` 非空且 `numBatches` 取值合法的前提下，`sizes` 全为 0 时本函数直接返回 AXCL_SUCC，不检查其他任何参数。
+- 本函数返回后即可释放 `dsts`、`srcs`、`sizes`、`attrs` 和 `attrsIndexes`。
+- 多个参数同时出错时，返回的错误码对应最先发现的问题，且不报告出错分段的下标。
+
+#### 2.23.5. 警告
+
+- 失败时，源内存和目标内存的内容都是未定义的。一批复制可能中途停止：可能已经执行了若干个前导分段（数量不报告），其余分段从未开始。请把整批复制作为一个整体重试或放弃，不要假定任何前缀已经生效。AXCL_ERR_COMM_TIMEOUT 同样如此，在这里它**不**表示没有传输任何数据。
+
+#### 2.23.6. 参考
+
+- [axclrtMemcpyBatchAsync](#axclrtMemcpyBatchAsync)
+- [axclrtMemcpy](#axclrtMemcpy)
+- [axclrtPointerGetAttributes](#axclrtPointerGetAttributes)
+
+<br>
+
+<a id="axclrtMemcpyBatchAsync"></a>
+
+### 2.24. axclrtMemcpyBatchAsync
+
+将一批互相独立的内存复制操作异步提交到指定的 Stream。
+
+分段、参数和约束与 [axclrtMemcpyBatch](#axclrtMemcpyBatch) 相同，在 `stream` 上按提交顺序执行。
+
+#### 2.24.1. 函数
+
+```c
+AXCL_EXPORT axclError axclrtMemcpyBatchAsync(void **dsts, void **srcs, size_t *sizes, size_t numBatches, axclrtMemcpyBatchAttr *attrs, size_t *attrsIndexes, size_t numAttrs, axclrtStream stream);
+```
+
+#### 2.24.2. 参数
+
+| 名称 | 方向 | 说明 |
+|---|---|---|
+| dsts | out | 长度为 `numBatches` 的目标地址数组，每一项的含义由 `attrs` 中对应的声明决定。 |
+| srcs | in | 长度为 `numBatches` 的源地址数组，每一项的含义由 `attrs` 中对应的声明决定。 |
+| sizes | in | 长度为 `numBatches` 的字节数数组，某一项为 0 表示完全跳过该段。 |
+| numBatches | in | 分段数，取值范围 1 ~ 256。 |
+| attrs | in | 长度为 `numAttrs` 的内存位置声明数组。 |
+| attrsIndexes | in | 长度为 `numAttrs` 的分段下标数组，下标相对上述未经修改的数组。 |
+| numAttrs | in | `attrs` 与 `attrsIndexes` 的项数，取值范围 1 ~ `numBatches`。 |
+| stream | in | 接收这批复制操作的 Stream。除 `sizes` 全为 0 的情况外，不能为 NULL。 |
+
+#### 2.24.3. 返回值
+
+- `AXCL_SUCC`：成功提交这批复制操作。
+- `AXCL_ERR_RT_UNSUPPORT`：存在 Host-to-Host 或 Device-to-Device 的分段。
+- 其他错误：失败。
+
+#### 2.24.4. 说明
+
+- 本函数为异步接口，成功返回只表示这批复制操作已提交，不表示复制已经完成。执行时产生的错误由 `stream` 上的下一次 [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream) 返回。
+- 每一段的设备端内存必须属于 `stream` 所关联的设备，而不是调用线程当前 Context 所属的设备。
+- `sizes` 非空且 `numBatches` 取值合法的前提下，`sizes` 全为 0 时本函数直接返回 AXCL_SUCC，不检查其他任何参数（包括 `stream`），因此只有在这种情况下才接受为 NULL 的 `stream`。
+- 本函数返回后即可释放五个参数数组，但在同步 `stream` 之前，每一段的两端内存范围都必须保持有效，CPU 也不能访问 Host 端的内存。
+- 批量复制操作与 `stream` 上的其他任务按提交顺序执行。
+
+#### 2.24.5. 警告
+
+- [axclrtMemcpyBatch](#axclrtMemcpyBatch) 中关于部分执行的警告同样适用于同步时返回的错误。
+- 返回失败并不表示这批复制操作没有提交：请求可能已经到达 Device，复制仍可能执行。与成功返回后一样，在同步 `stream` 之前，每一段的两端内存范围都必须保持有效，CPU 也不能访问 Host 端的内存。
+
+#### 2.24.6. 参考
+
+- [axclrtMemcpyBatch](#axclrtMemcpyBatch)
+- [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream)
+
+<br>
+
 <a id="axclrtMemset"></a>
 
-### 2.23. axclrtMemset
+### 2.25. axclrtMemset
 
 同步将设备内存中的字节设置为指定值。
 
-#### 2.23.1. 函数
+#### 2.25.1. 函数
 
 ```c
 AXCL_EXPORT axclError axclrtMemset(void *devPtr, uint8_t value, size_t count);
 ```
 
-#### 2.23.2. 参数
+#### 2.25.2. 参数
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
@@ -982,17 +1095,17 @@ AXCL_EXPORT axclError axclrtMemset(void *devPtr, uint8_t value, size_t count);
 | value | in | 要写入的字节值。 |
 | count | in | 要设置的字节数，至少为 1，且范围必须位于同一块已分配的 Device 内存内。 |
 
-#### 2.23.3. 返回值
+#### 2.25.3. 返回值
 
 - `AXCL_SUCC`：成功设置设备内存。
 - 其他错误：失败。
 
-#### 2.23.4. 说明
+#### 2.25.4. 说明
 
 - 本函数仅支持设备内存，并在操作完成后返回。
 - 调用线程必须将拥有该内存的设备所对应的 Context 设为当前 Context。
 
-#### 2.23.5. 参考
+#### 2.25.5. 参考
 
 - [axclrtMemsetAsync](#axclrtMemsetAsync)
 
@@ -1000,17 +1113,17 @@ AXCL_EXPORT axclError axclrtMemset(void *devPtr, uint8_t value, size_t count);
 
 <a id="axclrtMemsetAsync"></a>
 
-### 2.24. axclrtMemsetAsync
+### 2.26. axclrtMemsetAsync
 
 将设备内存设置操作异步提交到指定的 Stream。
 
-#### 2.24.1. 函数
+#### 2.26.1. 函数
 
 ```c
 AXCL_EXPORT axclError axclrtMemsetAsync(void *devPtr, uint8_t value, size_t count, axclrtStream stream);
 ```
 
-#### 2.24.2. 参数
+#### 2.26.2. 参数
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
@@ -1019,18 +1132,18 @@ AXCL_EXPORT axclError axclrtMemsetAsync(void *devPtr, uint8_t value, size_t coun
 | count | in | 要设置的字节数，至少为 1，且范围必须位于同一块已分配的 Device 内存内。 |
 | stream | in | 接收该操作的 Stream。 |
 
-#### 2.24.3. 返回值
+#### 2.26.3. 返回值
 
 - `AXCL_SUCC`：成功提交内存设置操作。
 - 其他错误：失败。
 
-#### 2.24.4. 说明
+#### 2.26.4. 说明
 
 - 本接口为异步接口，成功返回不表示内存已经更新。读取或释放内存前，必须同步 `stream`。
 - 成功返回表示请求已发送到 Device，不表示 Device 已接受该请求。Device 接受或执行该操作时产生的错误，由 `stream` 上的下一次 [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream) 返回。
 - `devPtr` 必须属于 `stream` 所关联的设备，并且在操作完成前保持有效。
 
-#### 2.24.5. 参考
+#### 2.26.5. 参考
 
 - [axclrtMemset](#axclrtMemset)
 - [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream)
@@ -1039,29 +1152,29 @@ AXCL_EXPORT axclError axclrtMemsetAsync(void *devPtr, uint8_t value, size_t coun
 
 <a id="axclrtPointerGetAttributes"></a>
 
-### 2.25. axclrtPointerGetAttributes
+### 2.27. axclrtPointerGetAttributes
 
 获取内存分配属性。
 
-#### 2.25.1. 函数
+#### 2.27.1. 函数
 
 ```c
 AXCL_EXPORT axclError axclrtPointerGetAttributes(const void *ptr, axclrtPtrAttributes *attributes);
 ```
 
-#### 2.25.2. 参数
+#### 2.27.2. 参数
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
 | ptr | in | 内存分配的起始地址或内部任意字节的地址。不能为 NULL。 |
 | attributes | out | 用于返回指针属性。不能为 NULL。 |
 
-#### 2.25.3. 返回值
+#### 2.27.3. 返回值
 
 - `AXCL_SUCC`：成功返回指针属性。
 - 其他错误：失败。
 
-#### 2.25.4. 说明
+#### 2.27.4. 说明
 
 - 运行时会记录当前进程中通过 [axclrtMalloc](#axclrtMalloc)、[axclrtMallocCached](#axclrtMallocCached) 和 [axclrtMallocHost](#axclrtMallocHost) 创建的内存分配，以及通过 [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 和 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 创建的设备内存句柄。
 - 对于已记录的内存，本函数返回其 Host 或设备位置类型。设备内存的位置 ID 为拥有该内存的设备的虚拟设备 ID；Host 内存的位置 ID 为 `-1`。[axclrtMallocCached](#axclrtMallocCached) 分配的内存，以及通过 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 从此类内存导入的内存，还会设置 [AXCL_POINTER_ATTRIBUTE_FLAG_CACHED](reference/enum.md#AXCL_POINTER_ATTRIBUTE_FLAG_CACHED) 标志。

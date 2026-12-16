@@ -22,7 +22,7 @@ The figure shows the basic memory access boundary in the AXCL Host-Device archit
 
 ### 1.1. Device Memory
 
-AXCL provides [axclrtMalloc](../c/memory_api.md#axclrtMalloc) and [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) to allocate memory on the Device of the calling thread's current Context, and returns it to the Host as `devPtr`. The Host passes `devPtr` as a Device memory handle to AXCL runtime APIs. `devPtr` is not a Device physical address and must not be passed directly to native SDK APIs; see [External Device Memory Interoperability](memory.md#memory-external-device-memory) for conversion.
+AXCL provides [axclrtMalloc](../c/memory_api.md#axclrtMalloc) and [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) to allocate memory on the Device of the calling thread's current Context, and returns it to the Host as `devPtr`. The Host passes `devPtr` as a Device memory handle to AXCL runtime APIs. `devPtr` is not a Device physical address and must not be passed directly to NATIVE SDK APIs; see [External Device Memory Interoperability](memory.md#memory-external-device-memory) for conversion.
 
 | Operation | API | Description |
 |---|---|---|
@@ -59,18 +59,18 @@ AXCL provides [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) to allocat
 
 ### 1.3. External Device Memory
 
-native SDK APIs, such as `AX_XXX_YYYY` APIs, describe memory by Device physical address and Device virtual address, which differ from the AXCL `devPtr` handle. AXCL provides the following APIs to convert the same Device memory between the two, so that native SDK APIs and AXCL runtime APIs can be used together. Addresses and sizes are passed through [axclrtDevMemDesc](../c/reference/struct.md#axclrtDevMemDesc).
+NATIVE SDK APIs, such as `AX_XXX_YYYY` APIs, describe memory by Device physical address and Device virtual address, which differ from the AXCL `devPtr` handle. AXCL provides the following APIs to convert the same Device memory between the two, so that NATIVE SDK APIs and AXCL runtime APIs can be used together. Addresses and sizes are passed through [axclrtDevMemDesc](../c/reference/struct.md#axclrtDevMemDesc).
 
 | Operation | API | Description |
 |---|---|---|
-| Export Device addresses | [axclrtMemGetDevAddr](../c/memory_api.md#axclrtMemGetDevAddr) | Exports the Device physical and virtual addresses from `devPtr` for use by native SDK APIs. |
-| Register external Device memory | [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) | Registers the Device physical and virtual addresses returned by native SDK APIs as a `devPtr` handle. |
+| Export Device addresses | [axclrtMemGetDevAddr](../c/memory_api.md#axclrtMemGetDevAddr) | Exports the Device physical and virtual addresses from `devPtr` for use by NATIVE SDK APIs. |
+| Register external Device memory | [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) | Registers the Device physical and virtual addresses returned by NATIVE SDK APIs as a `devPtr` handle. |
 | Unregister external Device memory | [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) | Unregisters a `devPtr` handle registered by `axclrtMemMapDevAddr`. |
 | Query address range | [axclrtMemGetAddressRange](../c/memory_api.md#axclrtMemGetAddressRange) | Queries the base handle and total size of the allocation or registration that `devPtr` belongs to. |
 
 ```{important}
-- [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) only creates a `devPtr` handle. It does not create a native virtual address mapping or take ownership of the external memory. The physical address passed in must be a Device physical address, not a `devPtr`; the caller must ensure that the physical address and the virtual address refer to the same valid memory.
-- [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) only unregisters the handle and does not free the native memory. The external memory must be released through the matching native SDK API after all operations that use the handle have completed.
+- [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) only creates a `devPtr` handle. It does not create a Device virtual address mapping or take ownership of the external memory. The physical address passed in must be a Device physical address, not a `devPtr`; the caller must ensure that the physical address and the virtual address refer to the same valid memory.
+- [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) only unregisters the handle and does not free the external memory. The external memory must be released through the matching NATIVE SDK API after all operations that use the handle have completed.
 - After a device is reset, all handles registered on that device become invalid. They must not be used again, and must not be passed to [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr).
 ```
 
@@ -82,7 +82,7 @@ AXCL provides the following APIs to share the same Device memory among multiple 
 
 | Operation | API | Description |
 |---|---|---|
-| Export | [axclrtIpcMemGetExportKey](../c/memory_api.md#axclrtIpcMemGetExportKey) | The Producer exports the base handle of memory it allocated with `axclrtMalloc` / `axclrtMallocCached` and obtains an IPC Key. An allocation has at most one exported key at a time. Imported handles and handles registered by `axclrtMemMapDevAddr` cannot be exported. |
+| Export | [axclrtIpcMemGetExportKey](../c/memory_api.md#axclrtIpcMemGetExportKey) | The Producer exports the base handle of memory it allocated with `axclrtMalloc` / `axclrtMallocCached` and obtains an IPC Key. An allocation has at most one exported key at a time. Imported handles, handles registered by `axclrtMemMapDevAddr`, and handles from an AXSHMEM symmetric heap cannot be exported. |
 | Set import whitelist | [axclrtIpcMemSetImportPid](../c/memory_api.md#axclrtIpcMemSetImportPid) | The Producer sets the processes (Host TGIDs) allowed to import the IPC Key. Each call replaces the previous whitelist. To skip whitelist checks, export with [AXCL_IPC_EXPORT_FLAG_DISABLE_PID_VALIDATION](../c/reference/macro.md#AXCL_IPC_EXPORT_FLAG_DISABLE_PID_VALIDATION) instead. |
 | Query Host TGID | [axclrtDeviceGetBareTgid](../c/device_api.md#axclrtDeviceGetBareTgid) | A Consumer queries its own TGID in the initial PID namespace, for the Producer to set the whitelist. |
 | Import | [axclrtIpcMemImportByKey](../c/memory_api.md#axclrtIpcMemImportByKey) | A Consumer imports by the IPC Key and obtains a `devPtr` handle in its own process. The Device that owns the memory must be active in the Consumer process. Each import takes one IPC reference and returns a new handle. |
@@ -118,7 +118,7 @@ AXCL uses [axclrtMemcpyKind](../c/reference/enum.md#axclrtMemcpyKind) to describ
 | [AXCL_MEMCPY_HOST_TO_HOST](../c/reference/enum.md#AXCL_MEMCPY_HOST_TO_HOST) | Host virtual memory to Host virtual memory. |
 | [AXCL_MEMCPY_HOST_TO_DEVICE](../c/reference/enum.md#AXCL_MEMCPY_HOST_TO_DEVICE) | Host virtual memory to Device memory (`devPtr`). |
 | [AXCL_MEMCPY_DEVICE_TO_HOST](../c/reference/enum.md#AXCL_MEMCPY_DEVICE_TO_HOST) | Device memory (`devPtr`) to Host virtual memory. |
-| [AXCL_MEMCPY_DEVICE_TO_DEVICE](../c/reference/enum.md#AXCL_MEMCPY_DEVICE_TO_DEVICE) | Device memory to Device memory, on the same Device or between two Devices. |
+| [AXCL_MEMCPY_DEVICE_TO_DEVICE](../c/reference/enum.md#AXCL_MEMCPY_DEVICE_TO_DEVICE) | Device memory to Device memory, on the same Device or between two Devices within the same card with peer access enabled. |
 
 Device memory in a copy must belong to the Device of the current Context (for [axclrtMemcpy](../c/memory_api.md#axclrtMemcpy)) or of the Stream (for [axclrtMemcpyAsync](../c/memory_api.md#axclrtMemcpyAsync)). The exception is a Device-to-Device copy between two Devices; see [Inter-Device Copy](memory.md#memory-inter-device-copy).
 
@@ -216,9 +216,107 @@ axclrtMemcpy2d(devMem, 2048, hostMem, 1024, 1000, 256, AXCL_MEMCPY_HOST_TO_DEVIC
 - Many short rows copy noticeably slower than one contiguous copy of the same size.
 ```
 
+<a id="memory-batch-copy"></a>
+
+### 2.5. Batch Copy
+
+[axclrtMemcpyBatch](../c/memory_api.md#axclrtMemcpyBatch) and [axclrtMemcpyBatchAsync](../c/memory_api.md#axclrtMemcpyBatchAsync) move many unrelated memory segments in one call: segment i copies `sizes[i]` bytes from `srcs[i]` to `dsts[i]`, up to 256 segments per call. When neither side is contiguous and the segments differ in length, for example a set of tensors of unequal size or several ROIs scattered in memory, the fixed row stride of a 2D copy cannot describe them. One batch call then replaces a call per segment and saves one Host-Device round trip per segment.
+
+Where a segment's memory lives is declared by `attrs`, and `attrsIndexes` says which segment each declaration starts at, so consecutive segments can share one declaration:
+
+```c
+/* 8 segments: segments 0 - 2 use the declaration in attrs[0], segments 3 - 7 the one in attrs[1]. */
+size_t attrsIndexes[2] = {0, 3};
+axclrtMemcpyBatch(dsts, srcs, sizes, 8, attrs, attrsIndexes, 2);
+```
+
+A declared location must match what the pointer really is, and the three are not interchangeable: memory from [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) is `AXCL_MEM_LOCATION_TYPE_HOST`, ordinary memory such as `malloc` is `AXCL_MEM_LOCATION_TYPE_UNREGISTERED`, and memory from [axclrtMalloc](../c/memory_api.md#axclrtMalloc) or [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) is `AXCL_MEM_LOCATION_TYPE_DEVICE`. A declaration that does not match returns `AXCL_ERR_RT_ILLEGAL_PARAM`. Use [axclrtPointerGetAttributes](../c/memory_api.md#axclrtPointerGetAttributes) when the type of a pointer is not known. In a Device declaration, `id` is the logical device ID.
+
+Completion semantics and Device ownership rules of the synchronous and asynchronous functions are the same as for 1D copies: the Device side of [axclrtMemcpyBatch](../c/memory_api.md#axclrtMemcpyBatch) must belong to the device of the current Context, the Device side of [axclrtMemcpyBatchAsync](../c/memory_api.md#axclrtMemcpyBatchAsync) to the device of the Stream, and a batch runs in submission order with the other tasks on that Stream.
+
+The following example copies 64 blocks of 4 KiB from the Host to 64 positions spaced 8 KiB apart in Device memory, and then copies them back to the Host. The gaps between the segments are not written. [axclInit](../c/system_api.md#axclInit) / [axclFinalize](../c/system_api.md#axclFinalize) and error-code checks are omitted.
+
+```c
+#define SEGMENTS 64
+#define SEG_SIZE 4096
+#define SEG_STRIDE 8192
+
+void *hostSrc = NULL;
+void *hostDst = NULL;
+void *devMem = NULL;
+void *dsts[SEGMENTS];
+void *srcs[SEGMENTS];
+size_t sizes[SEGMENTS];
+axclrtMemcpyBatchAttr attrs[1];
+size_t attrsIndexes[1] = {0};
+
+axclrtSetDevice(0);
+
+axclrtMallocHost(&hostSrc, SEGMENTS * SEG_SIZE);
+axclrtMallocHost(&hostDst, SEGMENTS * SEG_SIZE);
+axclrtMalloc(&devMem, SEGMENTS * SEG_STRIDE, AXCL_MEM_MALLOC_HUGE_FIRST);
+
+/* Host -> Device: contiguous on the Host, SEG_STRIDE apart on the Device. One declaration covers every segment. */
+memset(attrs, 0, sizeof(attrs));
+attrs[0].dstLoc.type = AXCL_MEM_LOCATION_TYPE_DEVICE;
+attrs[0].dstLoc.id = 0;
+attrs[0].srcLoc.type = AXCL_MEM_LOCATION_TYPE_HOST;
+attrs[0].srcLoc.id = -1;
+for (size_t i = 0; i < SEGMENTS; i++) {
+    dsts[i] = (uint8_t *)devMem + i * SEG_STRIDE;
+    srcs[i] = (uint8_t *)hostSrc + i * SEG_SIZE;
+    sizes[i] = SEG_SIZE;
+}
+axclrtMemcpyBatch(dsts, srcs, sizes, SEGMENTS, attrs, attrsIndexes, 1);
+
+/* Device -> Host: the direction is reversed, so the two location declarations swap. */
+attrs[0].dstLoc.type = AXCL_MEM_LOCATION_TYPE_HOST;
+attrs[0].dstLoc.id = -1;
+attrs[0].srcLoc.type = AXCL_MEM_LOCATION_TYPE_DEVICE;
+attrs[0].srcLoc.id = 0;
+for (size_t i = 0; i < SEGMENTS; i++) {
+    dsts[i] = (uint8_t *)hostDst + i * SEG_SIZE;
+    srcs[i] = (uint8_t *)devMem + i * SEG_STRIDE;
+}
+axclrtMemcpyBatch(dsts, srcs, sizes, SEGMENTS, attrs, attrsIndexes, 1);
+
+axclrtFree(devMem);
+axclrtFreeHost(hostDst);
+axclrtFreeHost(hostSrc);
+axclrtResetDevice(0);
+```
+
+[axclrtMemcpyBatchAsync](../c/memory_api.md#axclrtMemcpyBatchAsync) submits the same two batches to a Stream, where they run in submission order. The argument arrays can be refilled as soon as each call returns, but `hostSrc`, `hostDst` and `devMem` must stay valid, and the Host memory must not be accessed, until the Stream is synchronized.
+
+```c
+axclrtStream stream;
+
+axclrtCreateStream(&stream);
+
+/* Fill attrs, dsts, srcs and sizes for Host -> Device as above, then submit. */
+axclrtMemcpyBatchAsync(dsts, srcs, sizes, SEGMENTS, attrs, attrsIndexes, 1, stream);
+
+/* The arrays can be reused right away: refill them for Device -> Host as above, then submit. */
+axclrtMemcpyBatchAsync(dsts, srcs, sizes, SEGMENTS, attrs, attrsIndexes, 1, stream);
+
+/* Wait for both batches. Do not access hostSrc or hostDst before this returns. */
+axclrtSynchronizeStream(stream);
+
+axclrtDestroyStream(stream);
+```
+
+```{important}
+- The whole batch must move in one direction, Host-to-Device or Device-to-Host, and the two cannot be mixed in one batch. Host-to-Host and Device-to-Device are not supported in this release and return `AXCL_ERR_RT_UNSUPPORT`.
+- Segments are independent and may execute concurrently in any order. No two destination ranges may overlap, and no destination range may overlap any source range; the result is undefined if they do, and the runtime does not check it.
+- The Device range of every segment must lie entirely within one Device allocation. A `sizes` entry of 0 skips that segment; once `sizes` is known to be non-NULL and `numBatches` to be in range, a `sizes` whose every entry is 0 returns `AXCL_SUCC` without inspecting any other argument.
+- On failure, the content of both the source and the destination memory is undefined. A batch can stop partway: an unreported number of leading segments may already have run while the rest never started. Retry or abandon the batch as a whole, and do not assume that any prefix took effect. Here `AXCL_ERR_COMM_TIMEOUT` also does **not** mean that nothing was transferred.
+- If the submission call fails during cleanup after the request was already dispatched, the batch may still execute; to be safe, even when [axclrtMemcpyBatchAsync](../c/memory_api.md#axclrtMemcpyBatchAsync) returns an error, do not free or access the source or destination buffers until `stream` is synchronized.
+- The more segments a batch has and the shorter each one is, the slower it is than one contiguous copy of the same size. Merge adjacent segments where possible.
+```
+
 <a id="memory-inter-device-copy"></a>
 
-### 2.5. Inter-Device Copy
+### 2.6. Inter-Device Copy
 
 A Device-to-Device copy between two Devices runs on the current Device (for [axclrtMemcpy](../c/memory_api.md#axclrtMemcpy)) or on the Device of the Stream (for [axclrtMemcpyAsync](../c/memory_api.md#axclrtMemcpyAsync)). That Device must own either the source or the destination, and peer access from it to the other Device must be enabled with [axclrtDeviceEnablePeerAccess](../c/device_api.md#axclrtDeviceEnablePeerAccess). Peer access is one-way, applies to the whole process, and stays enabled until [axclrtDeviceDisablePeerAccess](../c/device_api.md#axclrtDeviceDisablePeerAccess) is called. [axclrtDeviceCanAccessPeer](../c/device_api.md#axclrtDeviceCanAccessPeer) queries the capability and requires the source Device to be active. Direct Device-to-Device copy is supported only between Devices on the same accelerator card; a direct copy between Devices on different cards returns an error and must go through the Host.
 
@@ -268,11 +366,11 @@ axclFinalize();
 
 <a id="memory-external-device-memory"></a>
 
-### 2.6. External Device Memory Interoperability
+### 2.7. External Device Memory Interoperability
 
-The following examples show the two directions in which memory is passed between AXCL and native SDK APIs. `AX_XXX_YYYY` represents a native SDK API. Error-code checks are omitted.
+The following examples show the two directions in which memory is passed between AXCL and NATIVE SDK APIs. `AX_XXX_YYYY` represents a NATIVE SDK API. Error-code checks are omitted.
 
-Passing memory allocated by AXCL to a native SDK API:
+Passing memory allocated by AXCL to a NATIVE SDK API:
 
 ```c
 void *devMem = NULL;
@@ -285,14 +383,14 @@ axclrtMalloc(&devMem, size, AXCL_MEM_MALLOC_HUGE_FIRST);
 /* Export the Device physical and virtual addresses of devMem. An access_size of 0 exports up to the end of the allocation. */
 axclrtMemGetDevAddr(devMem, 0, &desc);
 
-/* Pass the Device addresses to the native SDK API. devMem must remain valid while the API is running. */
+/* Pass the Device addresses to the NATIVE SDK API. devMem must remain valid while the API is running. */
 AX_XXX_YYYY(..., desc.device_pa, desc.device_va, ...);
 
 axclrtFree(devMem);
 axclrtResetDevice(0);
 ```
 
-Using memory output by a native SDK API in AXCL:
+Using memory output by a NATIVE SDK API in AXCL:
 
 ```c
 void *hostMem = NULL;
@@ -305,7 +403,7 @@ size_t size = 1024 * 1024;
 axclrtSetDevice(0);
 axclrtMallocHost(&hostMem, size);
 
-/* The native SDK API outputs a block of memory and returns its Device physical address phyAddr and virtual address virAddr. virAddr can be 0. */
+/* The NATIVE SDK API outputs a block of memory and returns its Device physical address phyAddr and virtual address virAddr. virAddr can be 0. */
 AX_XXX_YYYY(..., &phyAddr, &virAddr, ...);
 
 desc.device_id = 0;
@@ -317,7 +415,7 @@ desc.size = size;
 axclrtMemMapDevAddr(&desc, &devMem);
 axclrtMemcpy(hostMem, devMem, size, AXCL_MEMCPY_DEVICE_TO_HOST);
 
-/* Unregister the handle first, then release the memory through the native SDK API. */
+/* Unregister the handle first, then release the memory through the NATIVE SDK API. */
 axclrtMemUnmapDevAddr(devMem);
 AX_XXX_YYYY_Release(...);
 
@@ -327,7 +425,7 @@ axclrtResetDevice(0);
 
 <a id="memory-ipc-shared-memory"></a>
 
-### 2.7. Cross-Process Shared Memory
+### 2.8. Cross-Process Shared Memory
 
 The following examples show a Producer process allocating memory, and a Consumer process importing and reading it. The way the two processes exchange the TGID and the IPC Key is chosen by the application, and is represented by `send_to_xxx` / `receive_from_xxx` in the examples. Error-code checks are omitted.
 
@@ -389,6 +487,28 @@ axclrtFreeHost(hostMem);
 axclrtResetDevice(0);
 ```
 
+<a id="memory-copy-error-codes"></a>
+
+### 2.9. Copy Error Codes
+
+1D, 2D, and batch copies all transfer data through the underlying DMA driver. The table below summarizes common copy error codes and recommended actions:
+
+| Error Code | Typical Cause | Recommended Action |
+|---|---|---|
+| `AXCL_ERR_COMM_ILLEGAL_PARAM` | Invalid copy address, length, or geometry parameters (normally rejected during parameter validation) | Check source/destination pointers, `pitch`, `width`, `height`, segment count, and location attributes |
+| `AXCL_ERR_COMM_NO_MEMORY` | Insufficient Host or kernel memory for DMA transfer descriptors | Reduce concurrent copy size or check available Host memory and retry |
+| `AXCL_ERR_COMM_IO` | Host buffer contains an unmapped page, or a read-only page for a Device-to-Host copy | Verify the Host buffer is allocated, within bounds, and writable for D2H copies |
+| `AXCL_ERR_COMM_BUSY` | Transient submission-queue backpressure on 1D/2D copies (normal backpressure, not a hardware fault), or the PCIe channel is in an error/reset state | Retry after a short delay; if persistent, check Device and PCIe link status |
+| `AXCL_ERR_COMM_TIMEOUT` | Batch copy timed out after ~5 seconds waiting for queue space (some leading segments may already have run), or the target Device is offline | Check Device online status; retry or abandon the batch as a whole after a timeout |
+| `AXCL_ERR_COMM_CLOSED` | The target Device does not exist or has been removed | Check hardware seating, driver loading, and Device status |
+| `AXCL_ERR_COMM_UNSUPPORT` | Transfer direction or memory type is not supported (for example, a D2H 2D copy into plain `malloc` memory on a non-DMA-coherent Device) | Use a supported transfer mode or allocate Host memory with [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) |
+| `AXCL_ERR_COMM_FAIL` | Process received a fatal signal during submission, or the DMA channel is closing | Check process signals and teardown order to finish copies before releasing the Device |
+
+```{note}
+- A synchronous function returns these codes directly. An asynchronous function validates Host parameters and memory handles and enqueues the task; all transfer errors in the table above are reported by the next [axclrtSynchronizeStream](../c/stream_api.md#axclrtSynchronizeStream) on `stream`.
+- When several things are wrong in one call, the first error found is reported, and the index of the offending segment is not reported.
+```
+
 ## 3. Other Memory Operations
 
 AXCL also provides APIs for setting and comparing Device memory:
@@ -419,6 +539,8 @@ AXCL also provides APIs for setting and comparing Device memory:
 | [axclrtMemcpyAsync](../c/memory_api.md#axclrtMemcpyAsync) | Submits an asynchronous copy request to a Stream. | Host memory, Device memory |
 | [axclrtMemcpy2d](../c/memory_api.md#axclrtMemcpy2d) | Synchronously copies a 2D rectangle between Host and Device. | Host memory, Device memory |
 | [axclrtMemcpy2dAsync](../c/memory_api.md#axclrtMemcpy2dAsync) | Submits an asynchronous 2D rectangle copy request to a Stream. | Host memory, Device memory |
+| [axclrtMemcpyBatch](../c/memory_api.md#axclrtMemcpyBatch) | Synchronously copies many independent segments between Host and Device. | Host memory, Device memory |
+| [axclrtMemcpyBatchAsync](../c/memory_api.md#axclrtMemcpyBatchAsync) | Submits an asynchronous batch copy request to a Stream. | Host memory, Device memory |
 | [axclrtMemset](../c/memory_api.md#axclrtMemset) | Sets Device memory synchronously. | Device memory |
 | [axclrtMemsetAsync](../c/memory_api.md#axclrtMemsetAsync) | Submits an asynchronous Device memory set request to a Stream. | Device memory |
 | [axclrtMemcmp](../c/memory_api.md#axclrtMemcmp) | Compares two Device memory ranges synchronously. | Device memory |

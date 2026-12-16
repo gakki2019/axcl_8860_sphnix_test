@@ -3,6 +3,8 @@
 ## API Pages
 
 - [AXCCL API](axccl_api.md)
+- [AXSHMEM API](axshmem_api.md)
+- [CPU Kernel API](cpu_kernel_api.md)
 - [Context API](context_api.md)
 - [Control API](control_api.md)
 - [Device API](device_api.md)

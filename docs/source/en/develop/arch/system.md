@@ -17,8 +17,8 @@ At the system level, AXCL connects Host applications with Device-local capabilit
 
 The figure shows AXCL's logical layers and deployment view in a Host-Device architecture:
 
-- The left side contains HOST-side components;
-- The right side contains DEVICE-side components;
+- The top part contains Host-side components;
+- The bottom part contains Device-side components;
 - The middle represents the cross-end transport boundary between Host and Device.
 
 ## 1. Host-Device Boundary
@@ -33,13 +33,13 @@ The Host-Device boundary is reflected in the following aspects:
 - Host / Device data exchange is completed through the runtime library's data movement capability and communication channels;
 - A successful return from an asynchronous API means the task has been submitted, not that it has completed. Task completion and execution errors must be obtained through the synchronization or status query APIs of the runtime library.
 
-## 2. HOST-side Components
+## 2. Host-side Components
 
-The HOST side is the main entry point for user applications and AXCL APIs. Applications typically use C APIs, Python APIs, tools, or upper-layer frameworks directly; runtime libraries, protocol / communication libraries, and kernel drivers work together internally to complete device control and cross-end communication.
+The Host side is the main entry point for user applications and AXCL APIs. Applications typically use C APIs, Python APIs, tools, or upper-layer frameworks directly; runtime libraries, protocol / communication libraries, and kernel drivers work together internally to complete device control and cross-end communication.
 
 | Component | Role |
 |---|---|
-| Business application | User application entry point that calls AXCL APIs or upper-layer frameworks built on AXCL. |
+| User application | User application entry point that calls AXCL APIs or upper-layer frameworks built on AXCL. |
 | FFmpeg | Adapts existing FFmpeg media pipelines so codec and image-processing capabilities can be integrated through FFmpeg-style workflows, reducing application migration cost. |
 | AXStream | Upper-layer framework for media stream processing. |
 | Device monitoring and management | Uses `axcl-smi` to query device status and perform system control. |
@@ -49,9 +49,9 @@ The HOST side is the main entry point for user applications and AXCL APIs. Appli
 | Protocol / communication libraries | `libaxcl_protocol.so` and `libaxcl_comm.so`, responsible for packet handling, channel management, and cross-end transport. |
 | Kernel drivers | `axcl_rt.ko`, `ax_comm.ko`, and related modules, responsible for Host-side device control and communication transport. |
 
-## 3. DEVICE-side Components
+## 3. Device-side Components
 
-The DEVICE side receives and processes requests from the Host, accesses hardware resources through the local NATIVE SDK, and cooperates with the Host side to complete task execution, data transfer, and status feedback.
+The Device side receives and processes requests from the Host, accesses hardware resources through the local NATIVE SDK, and cooperates with the Host side to complete task execution, data transfer, and status feedback.
 
 | Component | Role |
 |---|---|
@@ -66,14 +66,14 @@ The DEVICE side receives and processes requests from the Host, accesses hardware
 
 ## 4. App Start and Exit
 
-After the Device system starts, the resident daemon process `slave_daemon` starts running. [axclInit](../c/system_api.md#axclInit) only detects Devices; no worker is created yet. When a Host process activates a Device for the first time, through [axclrtSetDevice](../c/device_api.md#axclrtSetDevice) or [axclrtCreateContext](../c/context_api.md#axclrtCreateContext), `slave_daemon` starts a `slave_worker` for that process on that Device. After activation, the Host process communicates with its `slave_worker` through a dedicated communication channel.
+After the Device system starts, the resident daemon process `slave_daemon` starts running. [axclInit](../c/system_api.md#axclInit) only detects Devices; no Worker is created yet. When a Host process activates a Device for the first time, through [axclrtSetDevice](../c/device_api.md#axclrtSetDevice) or [axclrtCreateContext](../c/context_api.md#axclrtCreateContext), `slave_daemon` starts a `slave_worker` for that process on that Device. After activation, the Host process communicates with its `slave_worker` through a dedicated communication channel.
 
 ```{image} ../../asserts/app_start.svg
 :alt: App start sequence
 :align: center
 ```
 
-When a Host process finally releases a Device with [axclrtResetDevice](../c/device_api.md#axclrtResetDevice) or [axclrtResetDeviceForce](../c/device_api.md#axclrtResetDeviceForce), or calls [axclFinalize](../c/system_api.md#axclFinalize), AXCL sends a release request to the Device and waits until the worker has exited. `slave_daemon` terminates the corresponding `slave_worker`, and the Device-side driver reports the worker's exit to the Host. If the Host process exits without releasing the Device, the Host driver closes its channels and the Device reclaims the worker in the same way.
+When a Host process finally releases a Device with [axclrtResetDevice](../c/device_api.md#axclrtResetDevice) or [axclrtResetDeviceForce](../c/device_api.md#axclrtResetDeviceForce), or calls [axclFinalize](../c/system_api.md#axclFinalize), AXCL sends a release request to the Device and waits until the Worker has exited. `slave_daemon` terminates the corresponding `slave_worker`, and the Device-side driver reports the Worker's exit to the Host. If the Host process exits without releasing the Device, the Host driver closes its channels and the Device reclaims the Worker in the same way.
 
 If a `slave_worker` exits unexpectedly while the Device is still in use, AXCL marks the Device offline for that Host process, fails its unfinished tasks, and notifies the callback registered by [axclrtRegDeviceStateCallback](../c/device_api.md#axclrtRegDeviceStateCallback).
 
@@ -86,7 +86,7 @@ The two diagrams summarize how a Worker is started when a Host process activates
 
 ## 5. Multi-process Support
 
-AXCL supports multiple Host processes accessing the same Device concurrently. Each Host process maps to an independent Worker on the Device side and submits tasks through an independent communication channel. The resident management process on the Device side creates and releases these Workers on demand and does not execute business tasks directly.
+AXCL supports multiple Host processes accessing the same Device concurrently. Each Host process maps to an independent Worker on the Device side and submits tasks through an independent communication channel. The resident daemon process (`slave_daemon`) on the Device side creates and releases these Workers on demand and does not execute application tasks directly.
 
 ```{image} ../../asserts/multi_process.svg
 :alt: AXCL multi-process support
@@ -100,4 +100,5 @@ When the same Host process accesses multiple Devices, independent execution chan
 Content related to AXCL system architecture includes:
 
 - [Core Concepts](concept.md): introduces runtime objects such as Device, Context, Stream, Task, and Event;
-- [C API Reference](../c/index.md): provides concrete API definitions and parameter descriptions.
+- [Memory Management](memory.md): introduces Host / Device memory and data movement;
+- [C API Reference](../c/index.rst): provides concrete API definitions and parameter descriptions.

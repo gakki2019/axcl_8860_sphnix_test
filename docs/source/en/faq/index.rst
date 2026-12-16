@@ -1,7 +1,7 @@
 FAQ
 ===
 
-This page collects common questions and answers.
+This section collects common questions and answers for development and troubleshooting.
 
 .. toctree::
    :maxdepth: 1

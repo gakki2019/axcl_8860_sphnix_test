@@ -82,7 +82,7 @@ AXCL 提供以下接口，在多个进程之间共享同一块 Device 内存。�
 
 | 操作 | API | 说明 |
 |---|---|---|
-| 导出 | [axclrtIpcMemGetExportKey](../c/memory_api.md#axclrtIpcMemGetExportKey) | Producer 导出本进程通过 `axclrtMalloc` / `axclrtMallocCached` 分配的内存基地址句柄，得到 IPC Key。同一分配同一时刻最多只有一个已导出的 Key。导入得到的句柄以及 `axclrtMemMapDevAddr` 注册的句柄不能导出 |
+| 导出 | [axclrtIpcMemGetExportKey](../c/memory_api.md#axclrtIpcMemGetExportKey) | Producer 导出本进程通过 `axclrtMalloc` / `axclrtMallocCached` 分配的内存基地址句柄，得到 IPC Key。同一分配同一时刻最多只有一个已导出的 Key。导入得到的句柄、`axclrtMemMapDevAddr` 注册的句柄以及 AXSHMEM 对称堆中的句柄均不能导出。 |
 | 设置导入白名单 | [axclrtIpcMemSetImportPid](../c/memory_api.md#axclrtIpcMemSetImportPid) | Producer 设置允许导入该 IPC Key 的进程（Host TGID）。每次调用都会替换之前的白名单。如需跳过白名单检查，改为在导出时使用 [AXCL_IPC_EXPORT_FLAG_DISABLE_PID_VALIDATION](../c/reference/macro.md#AXCL_IPC_EXPORT_FLAG_DISABLE_PID_VALIDATION) |
 | 查询 Host TGID | [axclrtDeviceGetBareTgid](../c/device_api.md#axclrtDeviceGetBareTgid) | Consumer 查询自身在初始 PID 命名空间中的 TGID，供 Producer 设置白名单 |
 | 导入 | [axclrtIpcMemImportByKey](../c/memory_api.md#axclrtIpcMemImportByKey) | Consumer 凭 IPC Key 导入，得到本进程的 `devPtr` 句柄。拥有该内存的 Device 必须已在 Consumer 进程中激活。每次导入持有一个 IPC 引用，并返回一个新句柄 |
@@ -118,7 +118,7 @@ AXCL 使用 [axclrtMemcpyKind](../c/reference/enum.md#axclrtMemcpyKind) 描述�
 | [AXCL_MEMCPY_HOST_TO_HOST](../c/reference/enum.md#AXCL_MEMCPY_HOST_TO_HOST) | Host 虚拟内存到 Host 虚拟内存 |
 | [AXCL_MEMCPY_HOST_TO_DEVICE](../c/reference/enum.md#AXCL_MEMCPY_HOST_TO_DEVICE) | Host 虚拟内存到 Device 内存（`devPtr`） |
 | [AXCL_MEMCPY_DEVICE_TO_HOST](../c/reference/enum.md#AXCL_MEMCPY_DEVICE_TO_HOST) | Device 内存（`devPtr`）到 Host 虚拟内存 |
-| [AXCL_MEMCPY_DEVICE_TO_DEVICE](../c/reference/enum.md#AXCL_MEMCPY_DEVICE_TO_DEVICE) | Device 内存到 Device 内存，可在同一 Device 内或两个 Device 之间 |
+| [AXCL_MEMCPY_DEVICE_TO_DEVICE](../c/reference/enum.md#AXCL_MEMCPY_DEVICE_TO_DEVICE) | Device 内存到 Device 内存，可在同一 Device 内，或同卡内已启用 Peer Access 的两个 Device 之间 |
 
 拷贝涉及的 Device 内存必须属于当前 Context 所属的 Device（[axclrtMemcpy](../c/memory_api.md#axclrtMemcpy)），或 Stream 所属的 Device（[axclrtMemcpyAsync](../c/memory_api.md#axclrtMemcpyAsync)）。两个 Device 之间的 Device-to-Device 拷贝除外，参见 [设备间拷贝](memory.md#memory-inter-device-copy)。
 
@@ -212,13 +212,111 @@ axclrtMemcpy2d(devMem, 2048, hostMem, 1024, 1000, 256, AXCL_MEMCPY_HOST_TO_DEVIC
 ```{important}
 - 每一端的跨度为 `(height - 1) * pitch + width` 字节。Device 端的跨度必须落在同一块 Device 内存分配内；Host 端的跨度（包括 padding）必须是已映射的内存，Device-to-Host 拷贝时还必须可写。
 - 拷贝完成前，CPU 不能读写 Host 端跨度内的任何字节，包括 padding。
-- 在非 DMA coherent 的设备上（例如 AX8860 单板），Device-to-Host 二维拷贝的目的内存需要使用 [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) 分配；写入普通 `malloc` 内存会返回 `AXCL_ERR_COMM_UNSUPPORT`（两端 pitch 都等于 `width` 或只有一行时不受此限制）。
+- 在非 DMA coherent 的设备上（例如 AX8860 本片设备），Device-to-Host 二维拷贝的目的内存需要使用 [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) 分配；写入普通 `malloc` 内存会返回 `AXCL_ERR_COMM_UNSUPPORT`（两端 pitch 都等于 `width` 或只有一行时不受此限制）。
 - 行很短、行数很多时，拷贝速度明显低于相同数据量的一次连续拷贝。
+```
+
+<a id="memory-batch-copy"></a>
+
+### 2.5. 批量拷贝
+
+[axclrtMemcpyBatch](../c/memory_api.md#axclrtMemcpyBatch) 和 [axclrtMemcpyBatchAsync](../c/memory_api.md#axclrtMemcpyBatchAsync) 在一次调用里搬运多个互不相关的内存段：第 i 段把 `sizes[i]` 字节从 `srcs[i]` 拷贝到 `dsts[i]`，一次最多 256 段。两侧地址都不连续、各段长度又不相同时（例如一组尺寸不等的 Tensor、散落存放的多个 ROI），无法用二维拷贝的固定行距描述，批量拷贝一次调用即可代替逐段调用，省去每段一次 Host-Device 往返。
+
+每段内存位于何处由 `attrs` 声明，`attrsIndexes` 指出每条声明从第几段开始生效，因此相邻的多段可以共用一条声明：
+
+```c
+/* 8 段：第 0 ~ 2 段用 attrs[0] 的位置声明，第 3 ~ 7 段用 attrs[1] 的。 */
+size_t attrsIndexes[2] = {0, 3};
+axclrtMemcpyBatch(dsts, srcs, sizes, 8, attrs, attrsIndexes, 2);
+```
+
+声明的位置必须与指针的实际类型一致，三者互不兼容：[axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) 分配的内存是 `AXCL_MEM_LOCATION_TYPE_HOST`，`malloc` 等普通内存是 `AXCL_MEM_LOCATION_TYPE_UNREGISTERED`，[axclrtMalloc](../c/memory_api.md#axclrtMalloc) / [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) 分配的内存是 `AXCL_MEM_LOCATION_TYPE_DEVICE`，声明与实际不符返回 `AXCL_ERR_RT_ILLEGAL_PARAM`。指针类型不确定时可用 [axclrtPointerGetAttributes](../c/memory_api.md#axclrtPointerGetAttributes) 查询。Device 端声明里的 `id` 是逻辑设备 ID。
+
+同步、异步接口的完成语义和 Device 归属规则与一维拷贝相同：[axclrtMemcpyBatch](../c/memory_api.md#axclrtMemcpyBatch) 的 Device 端必须属于当前 Context 所属的 Device，[axclrtMemcpyBatchAsync](../c/memory_api.md#axclrtMemcpyBatchAsync) 的 Device 端必须属于 Stream 所属的 Device，并与该 Stream 上的其他任务按提交顺序执行。
+
+以下示例把 Host 上 64 个 4 KiB 的数据块拷贝到 Device 内存中间隔 8 KiB 排列的 64 个位置，再拷贝回 Host。段与段之间的间隙不会被写入。示例省略 [axclInit](../c/system_api.md#axclInit) / [axclFinalize](../c/system_api.md#axclFinalize) 和错误码检查。
+
+```c
+#define SEGMENTS 64
+#define SEG_SIZE 4096
+#define SEG_STRIDE 8192
+
+void *hostSrc = NULL;
+void *hostDst = NULL;
+void *devMem = NULL;
+void *dsts[SEGMENTS];
+void *srcs[SEGMENTS];
+size_t sizes[SEGMENTS];
+axclrtMemcpyBatchAttr attrs[1];
+size_t attrsIndexes[1] = {0};
+
+axclrtSetDevice(0);
+
+axclrtMallocHost(&hostSrc, SEGMENTS * SEG_SIZE);
+axclrtMallocHost(&hostDst, SEGMENTS * SEG_SIZE);
+axclrtMalloc(&devMem, SEGMENTS * SEG_STRIDE, AXCL_MEM_MALLOC_HUGE_FIRST);
+
+/* Host -> Device：Host 上连续存放，Device 上按 SEG_STRIDE 间隔排列。一条声明覆盖全部段。 */
+memset(attrs, 0, sizeof(attrs));
+attrs[0].dstLoc.type = AXCL_MEM_LOCATION_TYPE_DEVICE;
+attrs[0].dstLoc.id = 0;
+attrs[0].srcLoc.type = AXCL_MEM_LOCATION_TYPE_HOST;
+attrs[0].srcLoc.id = -1;
+for (size_t i = 0; i < SEGMENTS; i++) {
+    dsts[i] = (uint8_t *)devMem + i * SEG_STRIDE;
+    srcs[i] = (uint8_t *)hostSrc + i * SEG_SIZE;
+    sizes[i] = SEG_SIZE;
+}
+axclrtMemcpyBatch(dsts, srcs, sizes, SEGMENTS, attrs, attrsIndexes, 1);
+
+/* Device -> Host：方向相反，两条位置声明互换。 */
+attrs[0].dstLoc.type = AXCL_MEM_LOCATION_TYPE_HOST;
+attrs[0].dstLoc.id = -1;
+attrs[0].srcLoc.type = AXCL_MEM_LOCATION_TYPE_DEVICE;
+attrs[0].srcLoc.id = 0;
+for (size_t i = 0; i < SEGMENTS; i++) {
+    dsts[i] = (uint8_t *)hostDst + i * SEG_SIZE;
+    srcs[i] = (uint8_t *)devMem + i * SEG_STRIDE;
+}
+axclrtMemcpyBatch(dsts, srcs, sizes, SEGMENTS, attrs, attrsIndexes, 1);
+
+axclrtFree(devMem);
+axclrtFreeHost(hostDst);
+axclrtFreeHost(hostSrc);
+axclrtResetDevice(0);
+```
+
+[axclrtMemcpyBatchAsync](../c/memory_api.md#axclrtMemcpyBatchAsync) 把同样的两批拷贝提交到一个 Stream，并在该 Stream 上按提交顺序执行。每次调用返回后即可重新填写参数数组，但在同步该 Stream 之前，`hostSrc`、`hostDst` 和 `devMem` 必须保持有效，且不能访问 Host 内存。
+
+```c
+axclrtStream stream;
+
+axclrtCreateStream(&stream);
+
+/* 按上文填好 Host -> Device 的 attrs、dsts、srcs 和 sizes 后提交。 */
+axclrtMemcpyBatchAsync(dsts, srcs, sizes, SEGMENTS, attrs, attrsIndexes, 1, stream);
+
+/* 数组可以立即复用：按上文改填为 Device -> Host 后再次提交。 */
+axclrtMemcpyBatchAsync(dsts, srcs, sizes, SEGMENTS, attrs, attrsIndexes, 1, stream);
+
+/* 等待两批拷贝完成。返回之前不能访问 hostSrc 或 hostDst。 */
+axclrtSynchronizeStream(stream);
+
+axclrtDestroyStream(stream);
+```
+
+```{important}
+- 整批只能是一个方向，Host-to-Device 或 Device-to-Host，不能在一批中混用。本版本不支持 Host-to-Host 和 Device-to-Device，传入返回 `AXCL_ERR_RT_UNSUPPORT`。
+- 各段互相独立，可以并发、乱序执行。任意两段的目的范围不能重叠，目的范围也不能与任何源范围重叠，否则结果未定义；runtime 不做这项检查。
+- 每段的 Device 端范围必须完整落在同一块 Device 内存分配内。`sizes` 某项为 0 表示跳过该段；在 `sizes` 非空且 `numBatches` 合法的前提下，全为 0 时调用直接返回 `AXCL_SUCC`，不检查其他参数。
+- 失败时源和目的内存的内容都不确定。一批拷贝可能中途停止：可能已经执行了若干个前导段（数量不报告），其余段从未开始。必须把整批作为一个整体重试或放弃，不要假定任何前缀已经生效。`AXCL_ERR_COMM_TIMEOUT` 在这里也**不**表示没有搬运任何数据。
+- 若提交调用在请求已发出后的收尾步骤返回错误，该批次仍可能正在执行；安全起见，即使 [axclrtMemcpyBatchAsync](../c/memory_api.md#axclrtMemcpyBatchAsync) 返回失败，在同步 `stream` 之前也不要释放或访问相关源和目的缓冲区。
+- 分段越多、每段越短，相同数据量的耗时越长于一次连续拷贝。条件允许时请合并相邻的段。
 ```
 
 <a id="memory-inter-device-copy"></a>
 
-### 2.5. 设备间拷贝
+### 2.6. 设备间拷贝
 
 两个 Device 之间的 Device-to-Device 拷贝在当前 Device（[axclrtMemcpy](../c/memory_api.md#axclrtMemcpy)）或 Stream 所属的 Device（[axclrtMemcpyAsync](../c/memory_api.md#axclrtMemcpyAsync)）上执行。该 Device 必须拥有源内存或目标内存之一，并且必须已通过 [axclrtDeviceEnablePeerAccess](../c/device_api.md#axclrtDeviceEnablePeerAccess) 开启从该 Device 到另一 Device 的 Peer Access。Peer Access 是单向的，作用于整个进程，并在调用 [axclrtDeviceDisablePeerAccess](../c/device_api.md#axclrtDeviceDisablePeerAccess) 之前一直保持开启。[axclrtDeviceCanAccessPeer](../c/device_api.md#axclrtDeviceCanAccessPeer) 用于查询该能力，要求源 Device 已激活。设备间直接拷贝只支持同一张加速卡上的 Device；不同加速卡上的 Device 之间直接拷贝返回错误，需经 Host 中转。
 
@@ -268,7 +366,7 @@ axclFinalize();
 
 <a id="memory-external-device-memory"></a>
 
-### 2.6. 外部 Device 内存互操作
+### 2.7. 外部 Device 内存互操作
 
 以下示例展示 AXCL 内存与 NATIVE SDK 接口之间互相传递内存的两个方向，`AX_XXX_YYYY` 表示 NATIVE SDK 接口。以下代码省略错误码检查。
 
@@ -327,7 +425,7 @@ axclrtResetDevice(0);
 
 <a id="memory-ipc-shared-memory"></a>
 
-### 2.7. 跨进程共享内存
+### 2.8. 跨进程共享内存
 
 以下示例展示 Producer 进程分配内存，Consumer 进程导入并读取。两个进程之间传递 TGID 和 IPC Key 的方式由应用自行选择，示例中用 `send_to_xxx` / `receive_from_xxx` 表示。以下代码省略错误码检查。
 
@@ -389,6 +487,28 @@ axclrtFreeHost(hostMem);
 axclrtResetDevice(0);
 ```
 
+<a id="memory-copy-error-codes"></a>
+
+### 2.9. 拷贝错误码
+
+一维、二维和批量拷贝均通过底层 DMA 驱动完成传输。下表汇总用户常见的拷贝错误码及排查建议：
+
+| 错误码 | 常见原因 | 建议处理方式 |
+|---|---|---|
+| `AXCL_ERR_COMM_ILLEGAL_PARAM` | 拷贝地址、长度或几何参数非法（通常在参数校验阶段即被拦截） | 检查源/目的指针、`pitch`、`width`、`height`、段数及位置声明是否合法 |
+| `AXCL_ERR_COMM_NO_MEMORY` | 主控端或内核 DMA 传输所需临时内存不足 | 降低单次并发拷贝规模或检查主控可用内存后重试 |
+| `AXCL_ERR_COMM_IO` | Host 端存在未映射的内存页，或 Device-to-Host 拷贝的目标包含只读内存页 | 确认 Host 缓冲区已分配、长度未越界且目标内存可写 |
+| `AXCL_ERR_COMM_BUSY` | 一维/二维拷贝遇到提交队列瞬时背压（正常背压，非硬件故障），或 PCIe 通道处于异常/复位状态 | 稍后重试；若持续报错，检查设备与 PCIe 链路状态 |
+| `AXCL_ERR_COMM_TIMEOUT` | 批量拷贝在队列持续满时等待约 5 秒超时（可能已执行部分分段，不代表零搬运），或目标 Device 已离线 | 检查设备在线状态；批量拷贝超时后应将整批作为整体重试或放弃 |
+| `AXCL_ERR_COMM_CLOSED` | 目标 Device 不存在或已被移除 | 检查硬件连接、驱动加载及设备状态 |
+| `AXCL_ERR_COMM_UNSUPPORT` | 当前传输方向或内存类型不受支持（例如非 DMA coherent 设备的 Device-to-Host 二维拷贝使用了普通 `malloc` 内存） | 改用受支持的传输方式，或使用 [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) 分配 Host 内存 |
+| `AXCL_ERR_COMM_FAIL` | 拷贝过程中进程收到致命信号或 DMA 通道正在关闭 | 检查进程退出信号及设备释放时序，确保在设备关闭前完成所有拷贝 |
+
+```{note}
+- 同步接口直接返回上述错误码；异步接口调用本身仅校验 Host 参数与内存句柄并提交任务，上表中的传输错误统一由 `stream` 上的下一次 [axclrtSynchronizeStream](../c/stream_api.md#axclrtSynchronizeStream) 返回。
+- 一次调用存在多处错误时，返回最先发现的错误，不报告出错的分段下标。
+```
+
 ## 3. 其他内存操作
 
 AXCL 还提供 Device 内存置位和比较接口：
@@ -398,7 +518,7 @@ AXCL 还提供 Device 内存置位和比较接口：
 | Device 内存置位 | [axclrtMemset](../c/memory_api.md#axclrtMemset) | [axclrtMemsetAsync](../c/memory_api.md#axclrtMemsetAsync) | 将一段 Device 内存的每个字节设置为指定值。两个接口都仅支持 Device 内存 |
 | Device 内存比较 | [axclrtMemcmp](../c/memory_api.md#axclrtMemcmp) | [axclrtMemcmpAsync](../c/memory_api.md#axclrtMemcmpAsync) | 比较同一 Device 上的两段 Device 内存。同步接口仅在内容相同时返回 `AXCL_SUCC`；失败既可能表示内容不同，也可能表示执行出错。异步接口不报告两段内存是否相同 |
 
-## 4. 重要API
+## 4. 重要 API
 
 | API | 功能 | 内存对象 |
 |---|---|---|
@@ -419,6 +539,8 @@ AXCL 还提供 Device 内存置位和比较接口：
 | [axclrtMemcpyAsync](../c/memory_api.md#axclrtMemcpyAsync) | 向 Stream 提交异步拷贝请求 | Host 内存、Device 内存 |
 | [axclrtMemcpy2d](../c/memory_api.md#axclrtMemcpy2d) | 同步拷贝 Host / Device 之间的二维矩形 | Host 内存、Device 内存 |
 | [axclrtMemcpy2dAsync](../c/memory_api.md#axclrtMemcpy2dAsync) | 向 Stream 提交异步二维矩形拷贝请求 | Host 内存、Device 内存 |
+| [axclrtMemcpyBatch](../c/memory_api.md#axclrtMemcpyBatch) | 同步拷贝 Host / Device 之间的多个独立内存段 | Host 内存、Device 内存 |
+| [axclrtMemcpyBatchAsync](../c/memory_api.md#axclrtMemcpyBatchAsync) | 向 Stream 提交异步批量拷贝请求 | Host 内存、Device 内存 |
 | [axclrtMemset](../c/memory_api.md#axclrtMemset) | 同步设置 Device 内存内容 | Device 内存 |
 | [axclrtMemsetAsync](../c/memory_api.md#axclrtMemsetAsync) | 向 Stream 提交异步 Device 内存设置请求 | Device 内存 |
 | [axclrtMemcmp](../c/memory_api.md#axclrtMemcmp) | 同步比较两段 Device 内存 | Device 内存 |

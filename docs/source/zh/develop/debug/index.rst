@@ -1,10 +1,9 @@
 调试
 ====
 
-本节介绍 AXCL 的 RT 和 COMM 驱动 proc 调试接口，说明查看方法、输出字段和常见问题排查步骤。
+本节介绍 AXCL 的调试接口与问题定位方法，涵盖主控端内核驱动的 proc 调试节点、输出字段含义及常见故障排查流程。
 
 .. toctree::
-    :maxdepth: 1
+    :maxdepth: 2
 
-    rt
-    comm
+    driver/index

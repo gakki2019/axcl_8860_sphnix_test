@@ -3,17 +3,17 @@
 `analyze_minidump.sh` 是 AXCL 提供的 Minidump 离线分析脚本，位于 AXCL 源码树的 `scripts/minidump/analyze_minidump.sh`。该脚本通过一条命令完成解包符号归档、选择与分析机匹配的 `minidump_stackwalk` 工具、结合符号还原调用栈以及删除临时解压文件，最终将 `.dmp` 崩溃转储文件解析为可读的调用栈报告。
 
 ```{tip}
-如需详细了解 Minidump 生成机制、Breakpad 符号原理、手动逐步解析流程或常见故障排查，请参阅常见问题文档：[如何解析 minidump?](../../faq/minidump_analysis.md)。
+如需详细了解 Minidump 生成机制、Breakpad 符号原理、手动逐步解析流程或常见故障排查，请参阅常见问题文档：[如何解析 minidump？](../../faq/minidump_analysis.md)。
 ```
 
 ## 1. 准备条件
 
 在分析 Minidump 前，请确保准备好以下文件：
 
-1. **崩溃现场生成的转储文件**：命名格式为 `<process>_<pid>_<tid>_<YYYYmmdd_HHMMSS>.dmp`，例如 Device 崩溃时的 `slave_worker_773_804_20261008_043713.dmp`，或 Host 崩溃时的 `axcl_sample_run_2029764_2029764_20260712_102015.dmp`。
-2. **同版本构建归档的 Symbols 压缩包**：
+1. **崩溃现场生成的转储文件**：命名格式为 `<process>_<pid>_<tid>_<YYYYmmdd_HHMMSS>.dmp`，例如 Device 崩溃时的 `slave_worker_773_804_20261008_043713.dmp`，或 Host 崩溃时的 `axcl_sample_run_2029764_2029764_20260712_102015.dmp`（`<process>` 取自 Linux `/proc/self/comm`，最多保留 15 个字符，因此 `axcl_sample_runtime` 会截断为 `axcl_sample_run`）。
+2. **同版本构建归档的 Symbols 压缩包**（来自对应 SDK 发布包或同次源码构建产物目录）：
    - **Host 侧符号包（必须）**：`axcl-host-minidump-symbols.tar.gz`（提供 `minidump_stackwalk` 工具及 Host 侧符号）。
-   - **Device 侧符号包（分析 Device 崩溃时必须）**：`axcl-device-pcie-minidump-symbols.tar.gz` 或 `axcl-device-minidump-symbols.tar.gz`。
+   - **Device 侧符号包（分析 Device 崩溃时必须）**：PCIe 加速卡形态使用 `axcl-device-pcie-minidump-symbols.tar.gz`，其他设备形态使用 `axcl-device-minidump-symbols.tar.gz`。
    - `axcl-all-minidump-symbols.tar.gz` 同时包含 Host 和 Device 侧符号，可同时传给 `-H` 和 `-D`。
 3. **分析机**：安装有 `bash` 和 `tar` 的 Linux x86_64 或 aarch64 机器。
 
@@ -41,7 +41,7 @@ analyze_minidump.sh [device|host] [选项]
 
 ## 3. 使用示例
 
-### 3.1 分析设备侧崩溃（如 slave_worker）
+### 3.1 分析 Device 侧崩溃（如 `slave_worker`）
 
 分析 Device 侧进程崩溃需要同时提供 `-H` 和 `-D`：
 
@@ -52,7 +52,7 @@ analyze_minidump.sh [device|host] [选项]
   --dmp slave_worker_773_804_20261008_043713.dmp
 ```
 
-### 3.2 分析主控端进程崩溃（如 axcl_sample_runtime）
+### 3.2 分析 Host 侧进程崩溃（如 `axcl_sample_runtime`）
 
 分析 Host 侧进程崩溃时，只需传入 Host 符号包：
 
@@ -99,17 +99,16 @@ analyze_minidump.sh [device|host] [选项]
 --------------------------------------------------------------------------------
   Call Stack (Crashed Thread):
 --------------------------------------------------------------------------------
-   0  libax_engine.so!engine_force_crash [api_impl_get_io_info.c : 20 + 0x0]
-   1  libax_engine.so!AX_ENGINE_GetIOInfo [api_impl_get_io_info.c : 34 + 0x4]
-   2  slave_worker!axcl::worker::RuntimeEngineHandler::handle_GetInfo(...) [engine.cpp : 266 + 0x0]
-   3  slave_worker!axcl::worker::HandlerBase<...>::handle(...) [invoke.h : 74 + 0xc]
-   4  slave_worker!axcl::worker::Stream::handle_biz_api(...) [stream.cpp : 326 + 0x8]
-   5  slave_worker!axcl::worker::Stream::consumer_func() [stream.cpp : 415 + 0x14]
-   6  slave_worker!axcl::threadx::entry(axcl::event*) [std_function.h : 591 + 0x4]
-   7  libstdc++.so.6 + 0xde2f8
+   0  libax_engine.so!AX_ENGINE_GetIOInfo [ax_engine_api.c : 34 + 0x4]
+   1  slave_worker!axcl::worker::RuntimeEngineHandler::handle_GetInfo(...) [engine.cpp : 266 + 0x0]
+   2  slave_worker!axcl::worker::HandlerBase<...>::handle(...) [invoke.h : 74 + 0xc]
+   3  slave_worker!axcl::worker::Stream::handle_biz_api(...) [stream.cpp : 326 + 0x8]
+   4  slave_worker!axcl::worker::Stream::consumer_func() [stream.cpp : 415 + 0x14]
+   5  slave_worker!axcl::threadx::entry(axcl::event*) [std_function.h : 591 + 0x4]
+   6  libstdc++.so.6 + 0xde2f8
 ================================================================================
 Report saved to: /path/to/slave_worker_773_804_20261008_043713_stackwalk.txt
 Latest copy:  /path/to/stackwalk.txt
 ```
 
-看到 `函数名 + 源码文件 + 行号`（如 `libax_engine.so!engine_force_crash [api_impl_get_io_info.c : 20]`）形式的帧，即可定位到需要排查的源码行。如果帧中只有 `module + offset`，请确认符号文件来自同一次构建，详见 [如何解析 minidump?](../../faq/minidump_analysis.md)。
+调用栈中带 `函数名 + 源码文件 + 行号`（如 `libax_engine.so!AX_ENGINE_GetIOInfo [ax_engine_api.c : 34]`）的帧可用于定位崩溃位置：若崩溃位于用户自有模块，可直接对应到源码行排查；若崩溃位于 `slave_worker` 或 `libax_*.so` 等 AXCL 内部模块，请将完整的 `*_stackwalk.txt` 报告与原始 `.dmp` 文件一并提交给技术支持。如果帧中只有 `module + offset`，请确认符号包与崩溃二进制来自同一次构建，详见 [如何解析 minidump？](../../faq/minidump_analysis.md)。

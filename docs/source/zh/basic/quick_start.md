@@ -1,6 +1,6 @@
 # 快速开始
 
-本文说明在主控上完成软件包安装后，如何确认运行环境可用、如何向设备传输文件，以及如何执行模型跑分。
+本文说明在主控上完成软件包安装后，如何确认运行环境可用、如何在主控与设备间传输文件，以及如何执行模型跑分。
 
 ## 1. 环境确认
 
@@ -20,19 +20,20 @@
 ```bash
 $ axcl-smi
 +------------------------------------------------------------------------------------------------+
-| AXCL-SMI  V1.0.0                                                              Driver  V1.0.0   |
+| AXCL-SMI  2.0.0                                                                  Driver  2.0.0 |
 +-----------------------------------------+--------------+---------------------------------------+
-| Card  Name                     Firmware | Bus-Id       |                          Memory-Usage |
-| Fan   Temp                Pwr:Usage/Cap | CPU      NPU |                             CMM-Usage |
+| Card/Dev Name                  Firmware | Bus-Id       |                          Memory-Usage |
+| Fan      Temp             Pwr:Usage/Cap | CPU      NPU |                             CMM-Usage |
 |=========================================+==============+=======================================|
-|    0  AX8860                     V1.0.0 | 0001:81:00.0 |                181 MiB /      954 MiB |
-|   --   52C                      -- / -- | 3%        0% |                 22 MiB /     3072 MiB |
-+-----------------------------------------+--------------+---------------------------------------+
+| 0/0      ax8860                  V2.0.0 | 0001:81:00.0 |                181 MiB /      954 MiB |
+| --       52C                    -- / -- | 3%        0% |                 22 MiB /     3072 MiB |
++=========================================+==============+=======================================+
 
 +------------------------------------------------------------------------------------------------+
 | Processes:                                                                                     |
-| Card      PID  Process Name                                                   NPU Memory Usage |
+| Dev       PID  Process Name                                                   NPU Memory Usage |
 |================================================================================================|
++------------------------------------------------------------------------------------------------+
 ```
 
 ## 3. 使用 axcl-smi 传输文件
@@ -44,7 +45,7 @@ axcl-smi push -d <device> <host_path> <device_path>
 axcl-smi pull -d <device> <device_path> <host_path>
 ```
 
-`-d` 用于选择 Device，且必须指定。`push` 从主控上传到 Device，`pull` 从 Device 下载到主控：
+`-d` 用于指定目标设备索引（必填）。`push` 从 Host 上传到 Device，`pull` 从 Device 下载到 Host：
 
 ```bash
 # 将 Host 的模型上传到 0 号 Device。
@@ -61,7 +62,7 @@ axcl-smi push -d 0 -r ./assets /tmp/deploy
 axcl-smi pull -d 0 --recursive /tmp/deploy/assets ./download
 ```
 
-不加 `-r` 时，源路径必须是单个非空普通文件；加 `-r` 时，源路径必须是目录。`push` 会在传输前检查 Host 上的源路径；`pull` 无法预先检查 Device 上的源路径，因此 Device 上的源路径是目录时必须添加 `-r`。传输单个文件时，如果目标路径以 `/` 结尾或是已存在的目录，文件会以源文件名放入该目录。每个文件都不得超过 4 GiB。其他目标路径规则和错误码请参见[文件接口](../develop/c/file_api.md)。Host 与 Device 必须运行同一 AXCL 发布版本的软件。
+不加 `-r` 时，源路径必须是单个非空普通文件；加 `-r` 时，源路径必须是目录。`push` 会在传输前检查 Host 上的源路径；`pull` 无法预先检查 Device 上的源路径，因此 Device 上的源路径是目录时必须添加 `-r`。传输单个文件时，如果目标路径以 `/` 结尾或是已存在的目录，文件会以源文件名放入该目录。每个文件都不得超过 4 GiB。其他目标路径规则请参见 [文件接口](../develop/c/file_api.md)，错误码请参见 [错误码](../develop/c/reference/error.md)。Host 与 Device 必须运行同一 AXCL 发布版本的软件。
 
 ## 4. 模型跑分
 
@@ -69,16 +70,18 @@ axcl-smi pull -d 0 --recursive /tmp/deploy/assets ./download
 
 ```bash
 $ axcl_run_model -m yolov5s.axmodel -r 100
+Model load: 145.620 ms (axclrtEngineLoadFromFile).
    Run AxModel:
          model: yolov5s.axmodel
           type: 1 Core
           vnpu: Disable
         warmup: 1
         repeat: 100
+         async: 0
          batch: { auto: 1 }
-    axclrt ver: 1.0.0
+    axclrt ver: 2.0.0
    pulsar2 ver: 1.2-patch2 7e6b2b5f
-      tool ver: 0.0.1
+      tool ver: 2.0.0
       cmm size: 12730188 Bytes
   ---------------------------------------------------------------------------
   min =   7.793 ms   max =   7.929 ms   avg =   7.804 ms  median =   7.799 ms

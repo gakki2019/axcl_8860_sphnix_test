@@ -5,12 +5,12 @@
 ## 1. Index
 
 - [axcl.venc.init](#axcl.venc.init): Initializes the VENC module. This API initializes the VENC hardware encoder modules and allocates module-level resources. It must be called before creating any VENC channel. The initialization configures encoder type (H.264/H.265, JPEG/MJPEG, or both) and thread scheduling attributes.
-- [axcl.venc.deinit](#axcl.venc.deinit): Deinitializes the VENC module. This API releases VENC module resources and makes the encoder unavailable until
+- [axcl.venc.deinit](#axcl.venc.deinit): Deinitializes the VENC module. This API releases VENC module resources and makes the encoder unavailable until AX_VENC_Init is called again.
 - [axcl.venc.create_chn](#axcl.venc.create_chn): Creates a VENC channel with a specified channel ID. This API creates a VENC channel and configures its attributes.
-- [axcl.venc.create_chn_ex](#axcl.venc.create_chn_ex): Creates a VENC channel with automatic channel ID allocation. This API creates a VENC channel and automatically allocates an available channel ID. It configures the same attributes as
+- [axcl.venc.create_chn_ex](#axcl.venc.create_chn_ex): Creates a VENC channel with automatic channel ID allocation. This API creates a VENC channel and automatically allocates an available channel ID. It configures the same attributes as AX_VENC_CreateChn, including encoder protocol, resolution, profile, level, rate control mode, GOP structure, link mode, FIFO depth, and stream buffer size. The allocated channel ID is returned as ve_chn.
 - [axcl.venc.destroy_chn](#axcl.venc.destroy_chn): Destroys a VENC channel. This API destroys a VENC channel and releases all channel-level resources including stream buffers, input/output queues, and hardware contexts.
-- [axcl.venc.send_frame](#axcl.venc.send_frame): Send raw image frame information to the encoder buffer queue. This API submits a raw video frame to the encoder's input queue. The frame is encoded asynchronously, and the encoded stream can be retrieved via
-- [axcl.venc.send_frame_ex](#axcl.venc.send_frame_ex): Sends one input frame with user metadata to a VENC channel. This API submits a frame together with user RC, QPMap, flags map, and EXIF metadata. It is used when the caller needs per-frame control beyond
+- [axcl.venc.send_frame](#axcl.venc.send_frame): Send raw image frame information to the encoder buffer queue. This API submits a raw video frame to the encoder's input queue. The frame is encoded asynchronously, and the encoded stream can be retrieved via AX_VENC_GetStream.
+- [axcl.venc.send_frame_ex](#axcl.venc.send_frame_ex): Sends one input frame with user metadata to a VENC channel. This API submits a frame together with user RC, QPMap, flags map, and EXIF metadata. It is used when the caller needs per-frame control beyond AX_VENC_SendFrame.
 - [axcl.venc.set_chn_thread_bind](#axcl.venc.set_chn_thread_bind): Sets independent ENC worker binding policies for a VENC channel.
 - [axcl.venc.get_chn_thread_bind](#axcl.venc.get_chn_thread_bind): Gets the requested ENC binding policies for a VENC channel.
 - [axcl.venc.select_grp](#axcl.venc.select_grp): Query whether the encoding channels in a specified group have stream output.
@@ -18,11 +18,11 @@
 - [axcl.venc.select_grp_add_chn](#axcl.venc.select_grp_add_chn): Adds an encoding channel to a VENC select group.
 - [axcl.venc.select_grp_delete_chn](#axcl.venc.select_grp_delete_chn): Removes an encoding channel from a VENC select group.
 - [axcl.venc.select_grp_query](#axcl.venc.select_grp_query): Queries the configuration of a VENC select group.
-- [axcl.venc.get_fd](#axcl.venc.get_fd): Retrieves the file descriptor for a VENC channel. This API returns the device file descriptor associated with the specified VENC channel. The returned fd can be used with select(), poll(), or epoll() to monitor encoded stream availability.
-- [axcl.venc.get_stream](#axcl.venc.get_stream): Gets encoded stream from a VENC channel. This API obtains one encoded stream from the specified VENC channel. The returned stream must be released by
-- [axcl.venc.release_stream](#axcl.venc.release_stream): Releases an encoded stream acquired from a VENC channel. This API releases the stream buffer acquired by
+- [axcl.venc.get_fd](#axcl.venc.get_fd): Gets the file descriptor of a VENC channel. This API is not supported on the Host.
+- [axcl.venc.get_stream](#axcl.venc.get_stream): Gets encoded stream from a VENC channel. This API obtains one encoded stream from the specified VENC channel. The returned stream must be released by AX_VENC_ReleaseStream after the caller finishes using it.
+- [axcl.venc.release_stream](#axcl.venc.release_stream): Releases an encoded stream acquired from a VENC channel. This API releases the stream buffer acquired by AX_VENC_GetStream, allowing the encoder to reuse the buffer for new encoded data.
 - [axcl.venc.get_stream_buf_info](#axcl.venc.get_stream_buf_info): Retrieves stream buffer information for a VENC channel. This API obtains the physical address and size of the stream buffer allocated for a specific VENC encoding channel. This information can be used for debugging, memory management, or direct buffer access scenarios.
-- [axcl.venc.start_recv_frame](#axcl.venc.start_recv_frame): Enable the encoding channel to receive input images. After this API returns success, the channel can encode input frames from
+- [axcl.venc.start_recv_frame](#axcl.venc.start_recv_frame): Enable the encoding channel to receive input images. After this API returns success, the channel can encode input frames from AX_VENC_SendFrame in unlink mode or from SYS link in link mode.
 - [axcl.venc.stop_recv_frame](#axcl.venc.stop_recv_frame): Stops receiving input frames for a VENC channel. This API stops the VENC channel from accepting new input frames. The encoder continues to process any remaining frames in the internal queue.
 - [axcl.venc.reset_chn](#axcl.venc.reset_chn): Resets a VENC channel, clearing input and output buffers. This API resets the specified VENC encoding channel, clearing all pending input frames and encoded output streams from the internal buffers. The channel returns to a clean state and can be restarted after reset.
 - [axcl.venc.set_roi_attr](#axcl.venc.set_roi_attr): Sets ROI (Region of Interest) attributes for an H.264/H.265 VENC channel. This API configures ROI encoding parameters for H.264/H.265 channels, allowing different quality levels for specific regions within the encoded frame. Up to 8 ROI regions can be configured per channel with independent QP settings.
@@ -47,26 +47,26 @@
 - [axcl.venc.get_slice_split](#axcl.venc.get_slice_split): Retrieves slice split attributes for a VENC channel. This API queries the current slice split configuration for an encoding channel, including the enable status and LCU line number settings.
 - [axcl.venc.request_idr](#axcl.venc.request_idr): Requests an IDR (Instantaneous Decoder Refresh) frame for a VENC channel. This API triggers the encoder to generate an IDR frame, which resets the decoder state and starts a new GOP (Group of Pictures). IDR frames are essential for stream synchronization, error recovery, and random access points in video streaming.
 - [axcl.venc.query_status](#axcl.venc.query_status): Queries current VENC channel status. This API retrieves the current runtime status of a VENC encoding channel, including the number of frames pending encoding, output buffer occupancy, and other operational metrics. The status information is useful for monitoring encoder performance, detecting bottlenecks, and implementing flow control.
-- [axcl.venc.set_jpeg_param](#axcl.venc.set_jpeg_param): Updates JPEG encoding parameters for a VENC channel. This API updates the JPEG/MJPEG channel parameters, including quantization tables, Qfactor, ROI configuration, MCU-per-ECS, and deblocking. A common usage pattern is to call
+- [axcl.venc.set_jpeg_param](#axcl.venc.set_jpeg_param): Updates JPEG encoding parameters for a VENC channel. This API updates the JPEG/MJPEG channel parameters, including quantization tables, Qfactor, ROI configuration, MCU-per-ECS, and deblocking. A common usage pattern is to call AX_VENC_GetJpegParam first, modify only the fields you want to change, and then call AX_VENC_SetJpegParam to apply them.
 - [axcl.venc.get_jpeg_param](#axcl.venc.get_jpeg_param): Retrieves JPEG encoding parameters for a VENC channel. This API queries the current JPEG encoding parameters for a channel, including quantization tables, quality factors, ROI configuration, and other encoding settings.
-- [axcl.venc.jpeg_encode_one_frame](#axcl.venc.jpeg_encode_one_frame): Encodes one JPEG frame synchronously. This API encodes one input frame to a JPEG stream according to the settings stored in
-- [axcl.venc.jpeg_get_thumbnail](#axcl.venc.jpeg_get_thumbnail): Extracts thumbnail data from a JPEG-encoded stream. This API extracts embedded thumbnail data from a JPEG stream that was encoded with thumbnail support. The thumbnail must have been generated by
-- [axcl.venc.set_dblk_attr](#axcl.venc.set_dblk_attr): Updates deblocking filter attributes for a VENC channel. This API updates the deblocking filter settings for H.264/H.265 encoding channels. Use the codec-specific member that matches the current channel type: stH264Dblk for H.264 and stH265Dblk for H.265. A common usage pattern is to call
+- [axcl.venc.jpeg_encode_one_frame](#axcl.venc.jpeg_encode_one_frame): Encodes one JPEG frame synchronously. This API encodes one input frame to a JPEG stream according to the settings stored in AX_JPEG_ENCODE_ONCE_PARAMS_T. If thumbnail generation is enabled, the thumbnail can later be extracted with AX_VENC_JpegGetThumbnail.
+- [axcl.venc.jpeg_get_thumbnail](#axcl.venc.jpeg_get_thumbnail): Extracts thumbnail data from a JPEG-encoded stream. This API extracts embedded thumbnail data from a JPEG stream that was encoded with thumbnail support. The thumbnail must have been generated by AX_VENC_JpegEncodeOneFrame with thumbnail configuration enabled.
+- [axcl.venc.set_dblk_attr](#axcl.venc.set_dblk_attr): Updates deblocking filter attributes for a VENC channel. This API updates the deblocking filter settings for H.264/H.265 encoding channels. Use the codec-specific member that matches the current channel type: stH264Dblk for H.264 and stH265Dblk for H.265. A common usage pattern is to call AX_VENC_GetDblkAttr first, modify only the fields you want to change, and then call AX_VENC_SetDblkAttr to apply them.
 - [axcl.venc.get_dblk_attr](#axcl.venc.get_dblk_attr): Retrieves deblocking filter attributes for a VENC channel. This API retrieves the current deblocking filter configuration for an H.264 or H.265 channel.
-- [axcl.venc.set_h265_sao](#axcl.venc.set_h265_sao): Updates SAO (Sample Adaptive Offset) parameters for an H.265 VENC channel. This API enables or disables SAO for an H.265/HEVC channel. A common usage pattern is to call
-- [axcl.venc.get_h265_sao](#axcl.venc.get_h265_sao): Retrieves SAO (Sample Adaptive Offset) parameters for an H.265 VENC channel. This API retrieves the current SAO configuration for an H.265/HEVC channel. A common usage pattern is to call
+- [axcl.venc.set_h265_sao](#axcl.venc.set_h265_sao): Updates SAO (Sample Adaptive Offset) parameters for an H.265 VENC channel. This API enables or disables SAO for an H.265/HEVC channel. A common usage pattern is to call AX_VENC_GetH265Sao first, modify the enable flag, and then call AX_VENC_SetH265Sao to apply the change.
+- [axcl.venc.get_h265_sao](#axcl.venc.get_h265_sao): Retrieves SAO (Sample Adaptive Offset) parameters for an H.265 VENC channel. This API retrieves the current SAO configuration for an H.265/HEVC channel. A common usage pattern is to call AX_VENC_GetH265Sao first, modify the enable flag if needed, and then call AX_VENC_SetH265Sao to apply the change.
 - [axcl.venc.set_de_breath_effect](#axcl.venc.set_de_breath_effect): Updates de-breathing effect parameters for a VENC channel. This API enables or disables de-breathing for H.264/H.265 channels and sets the strength level used by the encoder.
 - [axcl.venc.get_de_breath_effect](#axcl.venc.get_de_breath_effect): Retrieves de-breathing effect parameters for a VENC channel. This API queries the current de-breathing effect configuration for an encoding channel, including enable status and strength level settings.
-- [axcl.venc.set_skin_detect_attr](#axcl.venc.set_skin_detect_attr): Set skin detection attributes for a VENC channel. This API updates the skin-detection related encoder parameters for an H.264/H.265 channel. It controls the enable flag, QP delta values, and Y/Cb/Cr thresholds used by the encoder. A common usage pattern is to call
-- [axcl.venc.get_skin_detect_attr](#axcl.venc.get_skin_detect_attr): Retrieves skin detection attributes for a VENC channel. This API retrieves the current skin-detection settings for an H.264/H.265 channel. A common usage pattern is to call
-- [axcl.venc.set_chroma_protect_attr](#axcl.venc.set_chroma_protect_attr): Set chroma protection attributes for a VENC channel. This API updates the chroma-protection related encoder parameters for an H.264/H.265 channel. A common usage pattern is to call
-- [axcl.venc.get_chroma_protect_attr](#axcl.venc.get_chroma_protect_attr): Retrieves chroma protection attributes for a VENC channel. This API retrieves the current chroma-protection settings for an H.264/H.265 channel. A common usage pattern is to call
-- [axcl.venc.set_trail_detect_attr](#axcl.venc.set_trail_detect_attr): Set trail detection attributes for a VENC channel. This API updates the trail-detection related encoder parameters for an H.264/H.265 channel. A common usage pattern is to call
+- [axcl.venc.set_skin_detect_attr](#axcl.venc.set_skin_detect_attr): Set skin detection attributes for a VENC channel. This API updates the skin-detection related encoder parameters for an H.264/H.265 channel. It controls the enable flag, QP delta values, and Y/Cb/Cr thresholds used by the encoder. A common usage pattern is to call AX_VENC_GetSkinDetectAttr first, modify the fields you need, and then call AX_VENC_SetSkinDetectAttr to apply them.
+- [axcl.venc.get_skin_detect_attr](#axcl.venc.get_skin_detect_attr): Retrieves skin detection attributes for a VENC channel. This API retrieves the current skin-detection settings for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetSkinDetectAttr first, modify the fields you need, and then call AX_VENC_SetSkinDetectAttr to apply the changes.
+- [axcl.venc.set_chroma_protect_attr](#axcl.venc.set_chroma_protect_attr): Set chroma protection attributes for a VENC channel. This API updates the chroma-protection related encoder parameters for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetChromaProtectAttr first, modify the fields you need, and then call AX_VENC_SetChromaProtectAttr to apply the changes.
+- [axcl.venc.get_chroma_protect_attr](#axcl.venc.get_chroma_protect_attr): Retrieves chroma protection attributes for a VENC channel. This API retrieves the current chroma-protection settings for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetChromaProtectAttr first, modify the fields you need, and then call AX_VENC_SetChromaProtectAttr to apply the changes.
+- [axcl.venc.set_trail_detect_attr](#axcl.venc.set_trail_detect_attr): Set trail detection attributes for a VENC channel. This API updates the trail-detection related encoder parameters for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetTrailDetectAttr first, modify the fields you need, and then call AX_VENC_SetTrailDetectAttr to apply the changes.
 - [axcl.venc.get_trail_detect_attr](#axcl.venc.get_trail_detect_attr): Retrieves trail detection attributes for a VENC channel. This API retrieves the current trail-detection settings for an H.264/H.265 channel.
-- [axcl.venc.set_srd_param](#axcl.venc.set_srd_param): Updates SRD (Static Region Detection) parameters for a VENC channel. This API updates the SRD-related encoder settings for an H.264/H.265 channel. A common usage pattern is to call
-- [axcl.venc.get_srd_param](#axcl.venc.get_srd_param): Retrieves SRD (Static Region Detection) parameters for a VENC channel. This API retrieves the current SRD settings for an H.264/H.265 channel. A common usage pattern is to call
-- [axcl.venc.set_adv_enc_map_param](#axcl.venc.set_adv_enc_map_param): Updates advanced encoding map parameters for a VENC channel. This API updates the encoder bias maps used by RDO for CU type selection, CU size selection, and intra prediction mode selection on H.264/H.265 channels. A common usage pattern is to call
-- [axcl.venc.get_adv_enc_map_param](#axcl.venc.get_adv_enc_map_param): Retrieves advanced encoding map parameters for a VENC channel. This API retrieves the current advanced encoding map settings for an H.264/H.265 channel. A common usage pattern is to call
+- [axcl.venc.set_srd_param](#axcl.venc.set_srd_param): Updates SRD (Static Region Detection) parameters for a VENC channel. This API updates the SRD-related encoder settings for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetSrdParam first, modify the fields you need, and then call AX_VENC_SetSrdParam to apply the changes. SRD classifies regions as static or dynamic and adjusts the QP strategy for foreground/background areas. Updated parameters apply to subsequent frames.
+- [axcl.venc.get_srd_param](#axcl.venc.get_srd_param): Retrieves SRD (Static Region Detection) parameters for a VENC channel. This API retrieves the current SRD settings for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetSrdParam first, modify the fields you need, and then call AX_VENC_SetSrdParam to apply the changes.
+- [axcl.venc.set_adv_enc_map_param](#axcl.venc.set_adv_enc_map_param): Updates advanced encoding map parameters for a VENC channel. This API updates the encoder bias maps used by RDO for CU type selection, CU size selection, and intra prediction mode selection on H.264/H.265 channels. A common usage pattern is to call AX_VENC_GetAdvEncMapParam first, modify the fields you need, and then call AX_VENC_SetAdvEncMapParam to apply the changes.
+- [axcl.venc.get_adv_enc_map_param](#axcl.venc.get_adv_enc_map_param): Retrieves advanced encoding map parameters for a VENC channel. This API retrieves the current advanced encoding map settings for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetAdvEncMapParam first, modify the fields you need, and then call AX_VENC_SetAdvEncMapParam to apply the changes.
 - [axcl.venc.set_adv_param](#axcl.venc.set_adv_param): Sets advanced encoding parameters for a VENC channel. This API configures advanced encoder parameters for an encoding channel, such as the motion estimation vertical search range.
 - [axcl.venc.get_adv_param](#axcl.venc.get_adv_param): Retrieves advanced encoding parameters for a VENC channel. This API queries the current advanced encoder parameters for an encoding channel, such as the motion estimation vertical search range.
 - [axcl.venc.set_cir_param](#axcl.venc.set_cir_param): Sets CIR (Cyclic Intra Refresh) parameters for a VENC channel. This API configures cyclic intra refresh parameters for an encoding channel. CIR refreshes selected MBs or CTBs as intra-coded blocks periodically, which helps improve error resilience without inserting a full I-frame.
@@ -102,7 +102,7 @@ AX_S32 AX_VENC_Init(const AX_VENC_MOD_ATTR_T *pstModAttr);
 
 | Name | Type | Description |
 |---|---|---|
-| mod_attr | dict &#124; None | Pointer to module attributes structure. If NULL, the SDK uses default attributes with |
+| mod_attr | dict &#124; None | Pointer to module attributes structure. If None (NULL) or all-zero, the SDK uses default attributes with AX_VENC_MULTI_ENCODER type and default thread configuration (bExplicitSched=AX_FALSE, AX_VENC_SCHED_OTHER, u32SchedPriority=0, u32TotalThreadNum=1). |
 
 #### 2.1.3. Returns
 
@@ -124,7 +124,7 @@ ret = axcl.venc.init(mod_attr)
 
 ### 2.2. axcl.venc.deinit
 
-Deinitializes the VENC module. This API releases VENC module resources and makes the encoder unavailable until
+Deinitializes the VENC module. This API releases VENC module resources and makes the encoder unavailable until AX_VENC_Init is called again.
 
 #### 2.2.1. Function
 
@@ -184,7 +184,7 @@ AX_S32 AX_VENC_CreateChn(VENC_CHN VeChn, const AX_VENC_CHN_ATTR_T *pstAttr);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | attr | dict &#124; None | Pointer to channel attributes. It must not be NULL. |
 
 #### 2.3.3. Returns
@@ -207,7 +207,7 @@ ret = axcl.venc.create_chn(ve_chn, attr)
 
 ### 2.4. axcl.venc.create_chn_ex
 
-Creates a VENC channel with automatic channel ID allocation. This API creates a VENC channel and automatically allocates an available channel ID. It configures the same attributes as
+Creates a VENC channel with automatic channel ID allocation. This API creates a VENC channel and automatically allocates an available channel ID. It configures the same attributes as AX_VENC_CreateChn, including encoder protocol, resolution, profile, level, rate control mode, GOP structure, link mode, FIFO depth, and stream buffer size. The allocated channel ID is returned as ve_chn.
 
 #### 2.4.1. Function
 
@@ -231,8 +231,8 @@ AX_S32 AX_VENC_CreateChnEx(VENC_CHN *pVeChn, const AX_VENC_CHN_ATTR_T *pstAttr);
 
 #### 2.4.3. Returns
 
-- `ve_chn`: *int* — Pointer to receive the allocated channel ID. It must not be NULL. On success, contains the allocated channel ID. Valid range: [0,
-- `ret`: *int* — Success. Channel ID is returned via pVeChn. Failure. See VENC error codes.
+- `ve_chn`: *int* — Allocated channel ID on success. Valid range: [0, MAX_VENC_CHN_NUM).
+- `ret`: *int* — Status code. See VENC error codes on failure.
 
 #### 2.4.4. Note
 
@@ -270,7 +270,7 @@ AX_S32 AX_VENC_DestroyChn(VENC_CHN VeChn);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.5.3. Returns
 
@@ -292,7 +292,7 @@ ret = axcl.venc.destroy_chn(ve_chn)
 
 ### 2.6. axcl.venc.send_frame
 
-Send raw image frame information to the encoder buffer queue. This API submits a raw video frame to the encoder's input queue. The frame is encoded asynchronously, and the encoded stream can be retrieved via
+Send raw image frame information to the encoder buffer queue. This API submits a raw video frame to the encoder's input queue. The frame is encoded asynchronously, and the encoded stream can be retrieved via AX_VENC_GetStream.
 
 #### 2.6.1. Function
 
@@ -312,7 +312,7 @@ AX_S32 AX_VENC_SendFrame(VENC_CHN VeChn, const AX_VIDEO_FRAME_INFO_T *pstFrame, 
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | frame | dict &#124; None | Pointer to video frame information. It must not be NULL. |
 | milli_sec | int | Timeout in milliseconds: - -1: Blocking mode. Waits until the frame is sent. - 0: Non-blocking mode. Returns immediately if send fails. - >0: Timeout mode. Retries sending within the timeout period. |
 
@@ -336,7 +336,7 @@ ret = axcl.venc.send_frame(ve_chn, frame, milli_sec)
 
 ### 2.7. axcl.venc.send_frame_ex
 
-Sends one input frame with user metadata to a VENC channel. This API submits a frame together with user RC, QPMap, flags map, and EXIF metadata. It is used when the caller needs per-frame control beyond
+Sends one input frame with user metadata to a VENC channel. This API submits a frame together with user RC, QPMap, flags map, and EXIF metadata. It is used when the caller needs per-frame control beyond AX_VENC_SendFrame.
 
 #### 2.7.1. Function
 
@@ -400,7 +400,7 @@ AX_S32 AX_VENC_SetChnThreadBind(VENC_CHN VeChn, const AX_VENC_CHN_THREAD_BIND_T 
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | thread_bind | dict &#124; None | Pointer to the ENC binding policy. It must not be NULL. |
 
 #### 2.8.3. Returns
@@ -443,7 +443,7 @@ AX_S32 AX_VENC_GetChnThreadBind(VENC_CHN VeChn, AX_VENC_CHN_THREAD_BIND_T *pstTh
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.9.3. Returns
 
@@ -530,7 +530,7 @@ AX_S32 AX_VENC_SelectClearGrp(VENC_GRP grpId);
 
 | Name | Type | Description |
 |---|---|---|
-| grp_id | int | VENC select group ID. Valid range: [0, |
+| grp_id | int | VENC select group ID. Valid range: [0, MAX_VENC_GRP_NUM). |
 
 #### 2.11.3. Returns
 
@@ -572,8 +572,8 @@ AX_S32 AX_VENC_SelectGrpAddChn(VENC_GRP grpId, VENC_CHN VeChn);
 
 | Name | Type | Description |
 |---|---|---|
-| grp_id | int | VENC select group ID. Valid range: [0, |
-| ve_chn | int | VENC channel ID to add. Valid range: [0, |
+| grp_id | int | VENC select group ID. Valid range: [0, MAX_VENC_GRP_NUM). |
+| ve_chn | int | VENC channel ID to add. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.12.3. Returns
 
@@ -615,8 +615,8 @@ AX_S32 AX_VENC_SelectGrpDeleteChn(VENC_GRP grpId, VENC_CHN VeChn);
 
 | Name | Type | Description |
 |---|---|---|
-| grp_id | int | VENC select group ID. Valid range: [0, |
-| ve_chn | int | VENC channel ID to remove. Valid range: [0, |
+| grp_id | int | VENC select group ID. Valid range: [0, MAX_VENC_GRP_NUM). |
+| ve_chn | int | VENC channel ID to remove. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.13.3. Returns
 
@@ -658,7 +658,7 @@ AX_S32 AX_VENC_SelectGrpQuery(VENC_GRP grpId, AX_VENC_SELECT_GRP_PARAM_T *pstGrp
 
 | Name | Type | Description |
 |---|---|---|
-| grp_id | int | VENC select group ID. Valid range: [0, |
+| grp_id | int | VENC select group ID. Valid range: [0, MAX_VENC_GRP_NUM). |
 
 #### 2.14.3. Returns
 
@@ -681,7 +681,7 @@ grp_info, ret = axcl.venc.select_grp_query(grp_id)
 
 ### 2.15. axcl.venc.get_fd
 
-Retrieves the file descriptor for a VENC channel. This API returns the device file descriptor associated with the specified VENC channel. The returned fd can be used with select(), poll(), or epoll() to monitor encoded stream availability.
+Gets the file descriptor of a VENC channel. This API is not supported on the Host.
 
 #### 2.15.1. Function
 
@@ -701,11 +701,11 @@ AX_S32 AX_VENC_GetFd(VENC_CHN VeChn);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.15.3. Returns
 
-- `ret`: *int* — Non-negative file descriptor on success. Negative value on failure.
+- `ret`: *int* — On the Host, returns `AXCL_DEF_NATIVE_ERR(AXCL_ERR_UNSUPPORT)` instead of a file descriptor. Do not call this API on the Host.
 
 #### 2.15.4. Note
 
@@ -723,7 +723,7 @@ ret = axcl.venc.get_fd(ve_chn)
 
 ### 2.16. axcl.venc.get_stream
 
-Gets encoded stream from a VENC channel. This API obtains one encoded stream from the specified VENC channel. The returned stream must be released by
+Gets encoded stream from a VENC channel. This API obtains one encoded stream from the specified VENC channel. The returned stream must be released by AX_VENC_ReleaseStream after the caller finishes using it.
 
 #### 2.16.1. Function
 
@@ -767,7 +767,7 @@ stream, ret = axcl.venc.get_stream(ve_chn, milli_sec)
 
 ### 2.17. axcl.venc.release_stream
 
-Releases an encoded stream acquired from a VENC channel. This API releases the stream buffer acquired by
+Releases an encoded stream acquired from a VENC channel. This API releases the stream buffer acquired by AX_VENC_GetStream, allowing the encoder to reuse the buffer for new encoded data.
 
 #### 2.17.1. Function
 
@@ -787,7 +787,7 @@ AX_S32 AX_VENC_ReleaseStream(VENC_CHN VeChn, const AX_VENC_STREAM_T *pstStream);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | stream | dict &#124; None | Pointer to stream information returned by AX_VENC_GetStream. |
 
 #### 2.17.3. Returns
@@ -830,7 +830,7 @@ AX_S32 AX_VENC_GetStreamBufInfo(VENC_CHN VeChn, AX_VENC_STREAM_BUF_INFO_T *pstSt
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.18.3. Returns
 
@@ -853,7 +853,7 @@ stream_buf_info, ret = axcl.venc.get_stream_buf_info(ve_chn)
 
 ### 2.19. axcl.venc.start_recv_frame
 
-Enable the encoding channel to receive input images. After this API returns success, the channel can encode input frames from
+Enable the encoding channel to receive input images. After this API returns success, the channel can encode input frames from AX_VENC_SendFrame in unlink mode or from SYS link in link mode.
 
 #### 2.19.1. Function
 
@@ -873,7 +873,7 @@ AX_S32 AX_VENC_StartRecvFrame(VENC_CHN VeChn, const AX_VENC_RECV_PIC_PARAM_T *ps
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | recv_param | dict &#124; None | Pointer to receive-picture parameters. It must not be NULL. |
 
 #### 2.19.3. Returns
@@ -916,7 +916,7 @@ AX_S32 AX_VENC_StopRecvFrame(VENC_CHN VeChn);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.20.3. Returns
 
@@ -958,7 +958,7 @@ AX_S32 AX_VENC_ResetChn(VENC_CHN VeChn);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.21.3. Returns
 
@@ -1000,7 +1000,7 @@ AX_S32 AX_VENC_SetRoiAttr(VENC_CHN VeChn, const AX_VENC_ROI_ATTR_T *pstRoiAttr);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | roi_attr | dict &#124; None | Pointer to ROI attribute structure. It must not be NULL. Contains ROI index, enable flag, QP mode, region coordinates, and QP value. |
 
 #### 2.22.3. Returns
@@ -1043,7 +1043,7 @@ AX_S32 AX_VENC_GetRoiAttr(VENC_CHN VeChn, AX_U32 u32Index, AX_VENC_ROI_ATTR_T *p
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | index | int | ROI region index. Valid range: [0, 7]. |
 
 #### 2.23.3. Returns
@@ -1087,7 +1087,7 @@ AX_S32 AX_VENC_SetRcParam(VENC_CHN VeChn, const AX_VENC_RC_PARAM_T *pstRcParam);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | rc_param | dict &#124; None | Pointer to rate control parameters. It must not be NULL. |
 
 #### 2.24.3. Returns
@@ -1173,7 +1173,7 @@ AX_S32 AX_VENC_SetModParam(AX_VENC_ENCODER_TYPE_E enVencType, const AX_VENC_MOD_
 
 | Name | Type | Description |
 |---|---|---|
-| venc_type | int | Encoder type (e.g., H.264, H.265). |
+| venc_type | int | Encoder type. |
 | mod_param | dict &#124; None | Pointer to module parameters. It must not be NULL. Contains hardware frequency and other module-level settings. |
 
 #### 2.26.3. Returns
@@ -1216,7 +1216,7 @@ AX_S32 AX_VENC_GetModParam(AX_VENC_ENCODER_TYPE_E enVencType, AX_VENC_MOD_PARAM_
 
 | Name | Type | Description |
 |---|---|---|
-| venc_type | int | Encoder type (e.g., H.264, H.265). |
+| venc_type | int | Encoder type. |
 
 #### 2.27.3. Returns
 
@@ -1259,7 +1259,7 @@ AX_S32 AX_VENC_SetVuiParam(VENC_CHN VeChn, const AX_VENC_VUI_PARAM_T *pstVuiPara
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | vui_param | dict &#124; None | Pointer to VUI parameter structure. It must not be NULL. Contains VUI configuration such as aspect ratio, timing information, and color space parameters. |
 
 #### 2.28.3. Returns
@@ -1302,7 +1302,7 @@ AX_S32 AX_VENC_GetVuiParam(VENC_CHN VeChn, AX_VENC_VUI_PARAM_T *pstVuiParam);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.29.3. Returns
 
@@ -1345,7 +1345,7 @@ AX_S32 AX_VENC_SetChnAttr(VENC_CHN VeChn, const AX_VENC_CHN_ATTR_T *pstChnAttr);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | chn_attr | dict &#124; None | Pointer to channel attributes. It must not be NULL. Contains the new channel configuration including encoder protocol, resolution, profile, level, rate control mode, GOP structure, link mode, FIFO depth, and stream buffer size. |
 
 #### 2.30.3. Returns
@@ -1388,7 +1388,7 @@ AX_S32 AX_VENC_GetChnAttr(VENC_CHN VeChn, AX_VENC_CHN_ATTR_T *pstChnAttr);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.31.3. Returns
 
@@ -1431,7 +1431,7 @@ AX_S32 AX_VENC_SetRateJamStrategy(VENC_CHN VeChn, const AX_VENC_RATE_JAM_CFG_T *
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | rate_jam_param | dict &#124; None | Pointer to rate jam configuration parameters. It must not be NULL. Contains the strategy type and threshold settings. |
 
 #### 2.32.3. Returns
@@ -1474,7 +1474,7 @@ AX_S32 AX_VENC_GetRateJamStrategy(VENC_CHN VeChn, AX_VENC_RATE_JAM_CFG_T *pstRat
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.33.3. Returns
 
@@ -1517,7 +1517,7 @@ AX_S32 AX_VENC_SetSuperFrameStrategy(VENC_CHN VeChn, const AX_VENC_SUPERFRAME_CF
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | super_frame_cfg | dict &#124; None | Pointer to super frame configuration parameters. It must not be NULL. Contains threshold settings and re-encoding strategy parameters. |
 
 #### 2.34.3. Returns
@@ -1560,7 +1560,7 @@ AX_S32 AX_VENC_GetSuperFrameStrategy(VENC_CHN VeChn, AX_VENC_SUPERFRAME_CFG_T *p
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.35.3. Returns
 
@@ -1603,7 +1603,7 @@ AX_S32 AX_VENC_SetIntraRefresh(VENC_CHN VeChn, const AX_VENC_INTRA_REFRESH_T *ps
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | intra_refresh | dict &#124; None | Pointer to intra refresh configuration parameters. It must not be NULL. Contains refresh mode, refresh interval, and required I-frame QP settings. |
 
 #### 2.36.3. Returns
@@ -1646,7 +1646,7 @@ AX_S32 AX_VENC_GetIntraRefresh(VENC_CHN VeChn, AX_VENC_INTRA_REFRESH_T *pstIntra
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.37.3. Returns
 
@@ -1689,7 +1689,7 @@ AX_S32 AX_VENC_SetUsrData(VENC_CHN VeChn, const AX_VENC_USR_DATA_T *pstUsrData);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | usr_data | dict &#124; None | Pointer to user data configuration. It must not be NULL. Contains enable flag, data pointer, and data size. |
 
 #### 2.38.3. Returns
@@ -1732,7 +1732,7 @@ AX_S32 AX_VENC_GetUsrData(VENC_CHN VeChn, AX_VENC_USR_DATA_T *pstUsrData);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | usr_data | dict &#124; None | Input buffer address and requested byte count; returns updated enable status and length. |
 
 #### 2.39.3. Returns
@@ -1776,7 +1776,7 @@ AX_S32 AX_VENC_SetSliceSplit(VENC_CHN VeChn, const AX_VENC_SLICE_SPLIT_T *pstSli
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | slice_split | dict &#124; None | Pointer to slice split parameters. It must not be NULL. Contains enable flag and LCU line number configuration. |
 
 #### 2.40.3. Returns
@@ -1819,7 +1819,7 @@ AX_S32 AX_VENC_GetSliceSplit(VENC_CHN VeChn, AX_VENC_SLICE_SPLIT_T *pstSliceSpli
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.41.3. Returns
 
@@ -1862,7 +1862,7 @@ AX_S32 AX_VENC_RequestIDR(VENC_CHN VeChn, AX_BOOL bInstant);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | instant | int | Controls when the IDR frame is encoded: - AX_FALSE (0): The IDR frame is encoded at the next frame slot. - AX_TRUE (1): The IDR frame is encoded immediately. |
 
 #### 2.42.3. Returns
@@ -1905,7 +1905,7 @@ AX_S32 AX_VENC_QueryStatus(VENC_CHN VeChn, AX_VENC_CHN_STATUS_T *pstStatus);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.43.3. Returns
 
@@ -1928,7 +1928,7 @@ status, ret = axcl.venc.query_status(ve_chn)
 
 ### 2.44. axcl.venc.set_jpeg_param
 
-Updates JPEG encoding parameters for a VENC channel. This API updates the JPEG/MJPEG channel parameters, including quantization tables, Qfactor, ROI configuration, MCU-per-ECS, and deblocking. A common usage pattern is to call
+Updates JPEG encoding parameters for a VENC channel. This API updates the JPEG/MJPEG channel parameters, including quantization tables, Qfactor, ROI configuration, MCU-per-ECS, and deblocking. A common usage pattern is to call AX_VENC_GetJpegParam first, modify only the fields you want to change, and then call AX_VENC_SetJpegParam to apply them.
 
 #### 2.44.1. Function
 
@@ -1948,7 +1948,7 @@ AX_S32 AX_VENC_SetJpegParam(VENC_CHN VeChn, const AX_VENC_JPEG_PARAM_T *pstJpegP
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | jpeg_param | dict &#124; None | Pointer to JPEG parameter structure. It must not be NULL. For fields that are not being changed, keep the values returned by AX_VENC_GetJpegParam. |
 
 #### 2.44.3. Returns
@@ -1991,7 +1991,7 @@ AX_S32 AX_VENC_GetJpegParam(VENC_CHN VeChn, AX_VENC_JPEG_PARAM_T *pstJpegParam);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.45.3. Returns
 
@@ -2014,7 +2014,7 @@ jpeg_param, ret = axcl.venc.get_jpeg_param(ve_chn)
 
 ### 2.46. axcl.venc.jpeg_encode_one_frame
 
-Encodes one JPEG frame synchronously. This API encodes one input frame to a JPEG stream according to the settings stored in
+Encodes one JPEG frame synchronously. This API encodes one input frame to a JPEG stream according to the settings stored in AX_JPEG_ENCODE_ONCE_PARAMS_T. If thumbnail generation is enabled, the thumbnail can later be extracted with AX_VENC_JpegGetThumbnail.
 
 #### 2.46.1. Function
 
@@ -2057,7 +2057,7 @@ jpeg_param, ret = axcl.venc.jpeg_encode_one_frame(jpeg_param)
 
 ### 2.47. axcl.venc.jpeg_get_thumbnail
 
-Extracts thumbnail data from a JPEG-encoded stream. This API extracts embedded thumbnail data from a JPEG stream that was encoded with thumbnail support. The thumbnail must have been generated by
+Extracts thumbnail data from a JPEG-encoded stream. This API extracts embedded thumbnail data from a JPEG stream that was encoded with thumbnail support. The thumbnail must have been generated by AX_VENC_JpegEncodeOneFrame with thumbnail configuration enabled.
 
 #### 2.47.1. Function
 
@@ -2103,7 +2103,7 @@ thumb_size, ret = axcl.venc.jpeg_get_thumbnail(raw_data, raw_data_size, thumb_da
 
 ### 2.48. axcl.venc.set_dblk_attr
 
-Updates deblocking filter attributes for a VENC channel. This API updates the deblocking filter settings for H.264/H.265 encoding channels. Use the codec-specific member that matches the current channel type: stH264Dblk for H.264 and stH265Dblk for H.265. A common usage pattern is to call
+Updates deblocking filter attributes for a VENC channel. This API updates the deblocking filter settings for H.264/H.265 encoding channels. Use the codec-specific member that matches the current channel type: stH264Dblk for H.264 and stH265Dblk for H.265. A common usage pattern is to call AX_VENC_GetDblkAttr first, modify only the fields you want to change, and then call AX_VENC_SetDblkAttr to apply them.
 
 #### 2.48.1. Function
 
@@ -2123,7 +2123,7 @@ AX_S32 AX_VENC_SetDblkAttr(VENC_CHN VeChn, const AX_VENC_DBLK_ATTR_T *pstDblkAtt
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | dblk_attr | dict &#124; None | Pointer to deblocking filter attribute structure. It must not be NULL. |
 
 #### 2.48.3. Returns
@@ -2166,7 +2166,7 @@ AX_S32 AX_VENC_GetDblkAttr(VENC_CHN VeChn, AX_VENC_DBLK_ATTR_T *pstDblkAttr);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.49.3. Returns
 
@@ -2189,7 +2189,7 @@ dblk_attr, ret = axcl.venc.get_dblk_attr(ve_chn)
 
 ### 2.50. axcl.venc.set_h265_sao
 
-Updates SAO (Sample Adaptive Offset) parameters for an H.265 VENC channel. This API enables or disables SAO for an H.265/HEVC channel. A common usage pattern is to call
+Updates SAO (Sample Adaptive Offset) parameters for an H.265 VENC channel. This API enables or disables SAO for an H.265/HEVC channel. A common usage pattern is to call AX_VENC_GetH265Sao first, modify the enable flag, and then call AX_VENC_SetH265Sao to apply the change.
 
 #### 2.50.1. Function
 
@@ -2209,7 +2209,7 @@ AX_S32 AX_VENC_SetH265Sao(VENC_CHN VeChn, const AX_VENC_SAO_PARAM_T *pstSaoParam
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | sao_param | dict &#124; None | Pointer to SAO parameter structure. It must not be NULL. bEnableSao controls whether SAO is enabled. |
 
 #### 2.50.3. Returns
@@ -2232,7 +2232,7 @@ ret = axcl.venc.set_h265_sao(ve_chn, sao_param)
 
 ### 2.51. axcl.venc.get_h265_sao
 
-Retrieves SAO (Sample Adaptive Offset) parameters for an H.265 VENC channel. This API retrieves the current SAO configuration for an H.265/HEVC channel. A common usage pattern is to call
+Retrieves SAO (Sample Adaptive Offset) parameters for an H.265 VENC channel. This API retrieves the current SAO configuration for an H.265/HEVC channel. A common usage pattern is to call AX_VENC_GetH265Sao first, modify the enable flag if needed, and then call AX_VENC_SetH265Sao to apply the change.
 
 #### 2.51.1. Function
 
@@ -2252,7 +2252,7 @@ AX_S32 AX_VENC_GetH265Sao(VENC_CHN VeChn, AX_VENC_SAO_PARAM_T *pstSaoParam);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.51.3. Returns
 
@@ -2295,7 +2295,7 @@ AX_S32 AX_VENC_SetDeBreathEffect(VENC_CHN VeChn, const AX_VENC_DEBREATH_EFFECT_T
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | de_breath_effect | dict &#124; None | Pointer to de-breathing effect parameter structure. It must not be NULL. Contains enable flags and strength level. |
 
 #### 2.52.3. Returns
@@ -2338,7 +2338,7 @@ AX_S32 AX_VENC_GetDeBreathEffect(VENC_CHN VeChn, AX_VENC_DEBREATH_EFFECT_T *pstD
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.53.3. Returns
 
@@ -2361,7 +2361,7 @@ de_breath_effect, ret = axcl.venc.get_de_breath_effect(ve_chn)
 
 ### 2.54. axcl.venc.set_skin_detect_attr
 
-Set skin detection attributes for a VENC channel. This API updates the skin-detection related encoder parameters for an H.264/H.265 channel. It controls the enable flag, QP delta values, and Y/Cb/Cr thresholds used by the encoder. A common usage pattern is to call
+Set skin detection attributes for a VENC channel. This API updates the skin-detection related encoder parameters for an H.264/H.265 channel. It controls the enable flag, QP delta values, and Y/Cb/Cr thresholds used by the encoder. A common usage pattern is to call AX_VENC_GetSkinDetectAttr first, modify the fields you need, and then call AX_VENC_SetSkinDetectAttr to apply them.
 
 #### 2.54.1. Function
 
@@ -2381,7 +2381,7 @@ AX_S32 AX_VENC_SetSkinDetectAttr(VENC_CHN VeChn, const AX_VENC_SKIN_DETECT_ATTR_
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | skin_detect_attr | dict &#124; None | Pointer to skin detection attribute structure. It must not be NULL. Contains the enable flag, QP delta settings, and Y/Cb/Cr thresholds. |
 
 #### 2.54.3. Returns
@@ -2404,7 +2404,7 @@ ret = axcl.venc.set_skin_detect_attr(ve_chn, skin_detect_attr)
 
 ### 2.55. axcl.venc.get_skin_detect_attr
 
-Retrieves skin detection attributes for a VENC channel. This API retrieves the current skin-detection settings for an H.264/H.265 channel. A common usage pattern is to call
+Retrieves skin detection attributes for a VENC channel. This API retrieves the current skin-detection settings for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetSkinDetectAttr first, modify the fields you need, and then call AX_VENC_SetSkinDetectAttr to apply the changes.
 
 #### 2.55.1. Function
 
@@ -2424,7 +2424,7 @@ AX_S32 AX_VENC_GetSkinDetectAttr(VENC_CHN VeChn, AX_VENC_SKIN_DETECT_ATTR_T *pst
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.55.3. Returns
 
@@ -2447,7 +2447,7 @@ skin_detect_attr, ret = axcl.venc.get_skin_detect_attr(ve_chn)
 
 ### 2.56. axcl.venc.set_chroma_protect_attr
 
-Set chroma protection attributes for a VENC channel. This API updates the chroma-protection related encoder parameters for an H.264/H.265 channel. A common usage pattern is to call
+Set chroma protection attributes for a VENC channel. This API updates the chroma-protection related encoder parameters for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetChromaProtectAttr first, modify the fields you need, and then call AX_VENC_SetChromaProtectAttr to apply the changes.
 
 #### 2.56.1. Function
 
@@ -2467,7 +2467,7 @@ AX_S32 AX_VENC_SetChromaProtectAttr(VENC_CHN VeChn, const AX_VENC_CHROMA_PROTECT
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | chr_prot_attr | dict &#124; None | Pointer to chroma protection attribute structure. It must not be NULL. Contains the enable flag, strength, and QP coefficient settings. |
 
 #### 2.56.3. Returns
@@ -2490,7 +2490,7 @@ ret = axcl.venc.set_chroma_protect_attr(ve_chn, chr_prot_attr)
 
 ### 2.57. axcl.venc.get_chroma_protect_attr
 
-Retrieves chroma protection attributes for a VENC channel. This API retrieves the current chroma-protection settings for an H.264/H.265 channel. A common usage pattern is to call
+Retrieves chroma protection attributes for a VENC channel. This API retrieves the current chroma-protection settings for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetChromaProtectAttr first, modify the fields you need, and then call AX_VENC_SetChromaProtectAttr to apply the changes.
 
 #### 2.57.1. Function
 
@@ -2510,7 +2510,7 @@ AX_S32 AX_VENC_GetChromaProtectAttr(VENC_CHN VeChn, AX_VENC_CHROMA_PROTECT_ATTR_
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.57.3. Returns
 
@@ -2533,7 +2533,7 @@ chr_prot_attr, ret = axcl.venc.get_chroma_protect_attr(ve_chn)
 
 ### 2.58. axcl.venc.set_trail_detect_attr
 
-Set trail detection attributes for a VENC channel. This API updates the trail-detection related encoder parameters for an H.264/H.265 channel. A common usage pattern is to call
+Set trail detection attributes for a VENC channel. This API updates the trail-detection related encoder parameters for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetTrailDetectAttr first, modify the fields you need, and then call AX_VENC_SetTrailDetectAttr to apply the changes.
 
 #### 2.58.1. Function
 
@@ -2553,7 +2553,7 @@ AX_S32 AX_VENC_SetTrailDetectAttr(VENC_CHN VeChn, const AX_VENC_TRAIL_DETECT_ATT
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | trail_detect_attr | dict &#124; None | Pointer to trail detection attribute structure. It must not be NULL. Contains the enable flag, detection strength, and QP delta settings. |
 
 #### 2.58.3. Returns
@@ -2596,7 +2596,7 @@ AX_S32 AX_VENC_GetTrailDetectAttr(VENC_CHN VeChn, AX_VENC_TRAIL_DETECT_ATTR_T *p
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.59.3. Returns
 
@@ -2619,7 +2619,7 @@ trail_detect_attr, ret = axcl.venc.get_trail_detect_attr(ve_chn)
 
 ### 2.60. axcl.venc.set_srd_param
 
-Updates SRD (Static Region Detection) parameters for a VENC channel. This API updates the SRD-related encoder settings for an H.264/H.265 channel. A common usage pattern is to call
+Updates SRD (Static Region Detection) parameters for a VENC channel. This API updates the SRD-related encoder settings for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetSrdParam first, modify the fields you need, and then call AX_VENC_SetSrdParam to apply the changes. SRD classifies regions as static or dynamic and adjusts the QP strategy for foreground/background areas. Updated parameters apply to subsequent frames.
 
 #### 2.60.1. Function
 
@@ -2639,7 +2639,7 @@ AX_S32 AX_VENC_SetSrdParam(VENC_CHN VeChn, const AX_VENC_SRD_PARAM_T *pstSrdPara
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | srd_param | dict &#124; None | Pointer to SRD parameter structure. It must not be NULL. Contains enable mode, threshold, foreground/background QP deltas, and initialization interval. |
 
 #### 2.60.3. Returns
@@ -2662,7 +2662,7 @@ ret = axcl.venc.set_srd_param(ve_chn, srd_param)
 
 ### 2.61. axcl.venc.get_srd_param
 
-Retrieves SRD (Static Region Detection) parameters for a VENC channel. This API retrieves the current SRD settings for an H.264/H.265 channel. A common usage pattern is to call
+Retrieves SRD (Static Region Detection) parameters for a VENC channel. This API retrieves the current SRD settings for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetSrdParam first, modify the fields you need, and then call AX_VENC_SetSrdParam to apply the changes.
 
 #### 2.61.1. Function
 
@@ -2682,7 +2682,7 @@ AX_S32 AX_VENC_GetSrdParam(VENC_CHN VeChn, AX_VENC_SRD_PARAM_T *pstSrdParam);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.61.3. Returns
 
@@ -2705,7 +2705,7 @@ srd_param, ret = axcl.venc.get_srd_param(ve_chn)
 
 ### 2.62. axcl.venc.set_adv_enc_map_param
 
-Updates advanced encoding map parameters for a VENC channel. This API updates the encoder bias maps used by RDO for CU type selection, CU size selection, and intra prediction mode selection on H.264/H.265 channels. A common usage pattern is to call
+Updates advanced encoding map parameters for a VENC channel. This API updates the encoder bias maps used by RDO for CU type selection, CU size selection, and intra prediction mode selection on H.264/H.265 channels. A common usage pattern is to call AX_VENC_GetAdvEncMapParam first, modify the fields you need, and then call AX_VENC_SetAdvEncMapParam to apply the changes.
 
 #### 2.62.1. Function
 
@@ -2725,7 +2725,7 @@ AX_S32 AX_VENC_SetAdvEncMapParam(VENC_CHN VeChn, const AX_VENC_ADV_ENC_MAP_PARAM
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | adv_enc_map_param | dict &#124; None | Pointer to advanced encoding map parameter structure. It must not be NULL. |
 
 #### 2.62.3. Returns
@@ -2748,7 +2748,7 @@ ret = axcl.venc.set_adv_enc_map_param(ve_chn, adv_enc_map_param)
 
 ### 2.63. axcl.venc.get_adv_enc_map_param
 
-Retrieves advanced encoding map parameters for a VENC channel. This API retrieves the current advanced encoding map settings for an H.264/H.265 channel. A common usage pattern is to call
+Retrieves advanced encoding map parameters for a VENC channel. This API retrieves the current advanced encoding map settings for an H.264/H.265 channel. A common usage pattern is to call AX_VENC_GetAdvEncMapParam first, modify the fields you need, and then call AX_VENC_SetAdvEncMapParam to apply the changes.
 
 #### 2.63.1. Function
 
@@ -2768,7 +2768,7 @@ AX_S32 AX_VENC_GetAdvEncMapParam(VENC_CHN VeChn, AX_VENC_ADV_ENC_MAP_PARAM_T *ps
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.63.3. Returns
 
@@ -2811,7 +2811,7 @@ AX_S32 AX_VENC_SetAdvParam(VENC_CHN VeChn, const AX_VENC_ADV_PARAM_T *pstAdvPara
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | adv_param | dict &#124; None | Pointer to advanced parameter structure. It must not be NULL. Contains advanced encoder configuration. |
 
 #### 2.64.3. Returns
@@ -2854,7 +2854,7 @@ AX_S32 AX_VENC_GetAdvParam(VENC_CHN VeChn, AX_VENC_ADV_PARAM_T *pstAdvParam);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.65.3. Returns
 
@@ -2897,7 +2897,7 @@ AX_S32 AX_VENC_SetCirParam(VENC_CHN VeChn, const AX_VENC_CIR_PARAM_T *pstCirPara
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | cir_param | dict &#124; None | Pointer to CIR parameter structure. It must not be NULL. Contains CIR start position and interval. |
 
 #### 2.66.3. Returns
@@ -2940,7 +2940,7 @@ AX_S32 AX_VENC_GetCirParam(VENC_CHN VeChn, AX_VENC_CIR_PARAM_T *pstCirParam);
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.67.3. Returns
 
@@ -2983,7 +2983,7 @@ AX_S32 AX_VENC_SetSkipBias(VENC_CHN VeChn, const AX_VENC_SKIP_BIAS_PARAM_T *pstS
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 | skip_bias_param | dict &#124; None | Pointer to MB skip bias parameter structure. It must not be NULL. |
 
 #### 2.68.3. Returns
@@ -3026,7 +3026,7 @@ AX_S32 AX_VENC_GetSkipBias(VENC_CHN VeChn, AX_VENC_SKIP_BIAS_PARAM_T *pstSkipBia
 
 | Name | Type | Description |
 |---|---|---|
-| ve_chn | int | VENC channel ID. Valid range: [0, |
+| ve_chn | int | VENC channel ID. Valid range: [0, MAX_VENC_CHN_NUM). |
 
 #### 2.69.3. Returns
 

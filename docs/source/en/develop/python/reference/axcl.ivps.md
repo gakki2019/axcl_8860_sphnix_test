@@ -16,8 +16,8 @@
 - [axcl.ivps.release_chn_frame](#axcl.ivps.release_chn_frame): Release a frame obtained from an IVPS channel. Returns the frame buffer to the IVPS resource pool after processing is complete.
 - [axcl.ivps.enable_chn](#axcl.ivps.enable_chn): Enable an IVPS channel. Enables output processing for the specified channel.
 - [axcl.ivps.disable_chn](#axcl.ivps.disable_chn): Disable an IVPS channel. Stops output processing for the specified channel.
-- [axcl.ivps.get_chn_fd](#axcl.ivps.get_chn_fd): Get the file descriptor of an IVPS channel. Returns a file descriptor that can be used with poll/select-style event handling.
-- [axcl.ivps.close_all_fd](#axcl.ivps.close_all_fd): Close all IVPS file descriptors. Closes file descriptors opened for IVPS channel event handling.
+- [axcl.ivps.get_chn_fd](#axcl.ivps.get_chn_fd): Get the file descriptor of an IVPS channel. This API is not supported on the Host.
+- [axcl.ivps.close_all_fd](#axcl.ivps.close_all_fd): Close all IVPS file descriptors. This API is not supported on the Host.
 - [axcl.ivps.set_grp_attr](#axcl.ivps.set_grp_attr): Set group attributes. Updates the attributes associated with an IVPS group.
 - [axcl.ivps.get_grp_attr](#axcl.ivps.get_grp_attr): Get group attributes. Returns the attributes associated with an IVPS group.
 - [axcl.ivps.set_chn_attr](#axcl.ivps.set_chn_attr): Set channel attributes. Updates the output size, format, frame-rate, buffer, scaling, and related attributes of an IVPS channel.
@@ -37,6 +37,7 @@
 - [axcl.ivps.csc](#axcl.ivps.csc): Convert the color space of a video frame. Uses the selected IVPS engine to convert ptSrc into the format and layout described by ptDst.
 - [axcl.ivps.crop_resize](#axcl.ivps.crop_resize): Crop and resize a video frame. Crops the source frame and resizes it into the destination frame according to the aspect-ratio, scaling, alpha, and compression attributes.
 - [axcl.ivps.crop_resize_v2](#axcl.ivps.crop_resize_v2): Crop and resize a video frame for multiple tasks. Crops the source frame and resizes it into the destination frame according to the aspect-ratio, scaling, alpha, and compression attributes.
+- [axcl.ivps.crop_resize_v3](#axcl.ivps.crop_resize_v3): Crop, resize, and compose multiple frames onto destination canvases. Each task crops pt_src[i], resizes the result
 - [axcl.ivps.alpha_blending](#axcl.ivps.alpha_blending): Alpha-blend an overlay frame onto a source frame. Blends ptOverlay onto ptSrc at tOffset and writes the result to ptDst using the alpha source and weighting configuration in ptAlpha.
 - [axcl.ivps.draw_osd](#axcl.ivps.draw_osd): Draw OSD bitmaps on a video frame. Overlays the supplied bitmap attributes on ptSrc using the selected engine.
 - [axcl.ivps.draw_mosaic](#axcl.ivps.draw_mosaic): Draw mosaic regions on a video frame. Applies mosaic processing to the regions described by tMosaic.
@@ -567,7 +568,7 @@ ret = axcl.ivps.disable_chn(ivps_grp, ivps_chn)
 
 ### 2.13. axcl.ivps.get_chn_fd
 
-Get the file descriptor of an IVPS channel. Returns a file descriptor that can be used with poll/select-style event handling.
+Get the file descriptor of an IVPS channel. This API is not supported on the Host.
 
 #### 2.13.1. Function
 
@@ -592,7 +593,7 @@ AX_S32 AX_IVPS_GetChnFd(IVPS_GRP IvpsGrp, IVPS_CHN IvpsChn);
 
 #### 2.13.3. Returns
 
-- `ret`: *int* — A valid file descriptor. The group or channel ID is invalid. Failure; returns an IVPS error code.
+- `ret`: *int* — On the Host, returns `AXCL_DEF_NATIVE_ERR(AXCL_ERR_UNSUPPORT)` instead of a file descriptor. Do not call this API on the Host.
 
 #### 2.13.4. Note
 
@@ -610,7 +611,7 @@ ret = axcl.ivps.get_chn_fd(ivps_grp, ivps_chn)
 
 ### 2.14. axcl.ivps.close_all_fd
 
-Close all IVPS file descriptors. Closes file descriptors opened for IVPS channel event handling.
+Close all IVPS file descriptors. This API is not supported on the Host.
 
 #### 2.14.1. Function
 
@@ -632,7 +633,7 @@ N/A
 
 #### 2.14.3. Returns
 
-- `ret`: *int* — Success. Failure; returns an IVPS error code.
+- `ret`: *int* — On the Host, returns `AXCL_DEF_NATIVE_ERR(AXCL_ERR_UNSUPPORT)`. Do not call this API on the Host.
 
 #### 2.14.4. Note
 
@@ -1478,13 +1479,62 @@ ret = axcl.ivps.crop_resize_v2(engine, pt_src, crop_num, t_box, pt_dst, pt_attr)
 
 <br>
 
+<a id="axcl.ivps.crop_resize_v3"></a>
+
+### 2.34. axcl.ivps.crop_resize_v3
+
+Crop, resize, and compose multiple frames onto destination canvases. Each task crops pt_src[i], resizes the result
+into a box inside the target canvas described by pt_dst[i], and writes the whole canvas: the box holds the scaled
+picture and every other pixel is filled with tAspectRatio.nBgColor. Because a task overwrites the whole canvas,
+content previously present on the same canvas may be overwritten.
+
+#### 2.34.1. Function
+
+**Python Call**
+
+```python
+ret = axcl.ivps.crop_resize_v3(engine, num, pt_src, pt_dst, pt_attr)
+```
+
+**C++ Prototype**
+
+```cpp
+AX_S32 AX_IVPS_CropResizeV3(AX_IVPS_ENGINE_E eEngine, AX_U32 nNum, const AX_VIDEO_FRAME_T ptSrc[], AX_VIDEO_FRAME_T ptDst[], const AX_IVPS_CROP_RESIZE_ATTR_T *ptAttr);
+```
+
+#### 2.34.2. Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| engine | int | Processing engine. Only AX_IVPS_ENGINE_VPP is supported. |
+| num | int | Number of source/destination pairs, in range [1, AX_IVPS_CROP_RESIZE_V2_MAX_NUM]. |
+| pt_src | list | Source video frame array. Must not be NULL. |
+| pt_dst | list | Destination canvas array. Its crop fields select the output box and are treated as input. |
+| pt_attr | dict &#124; None | Crop and resize attributes. Must not be NULL. |
+
+#### 2.34.3. Returns
+
+- `ret`: *int* — 0 on success; an IVPS error code on failure.
+
+#### 2.34.4. Note
+
+Return type: `int`.
+
+#### 2.34.5. Example
+
+```python
+ret = axcl.ivps.crop_resize_v3(engine, num, pt_src, pt_dst, pt_attr)
+```
+
+<br>
+
 <a id="axcl.ivps.alpha_blending"></a>
 
-### 2.34. axcl.ivps.alpha_blending
+### 2.35. axcl.ivps.alpha_blending
 
 Alpha-blend an overlay frame onto a source frame. Blends ptOverlay onto ptSrc at tOffset and writes the result to ptDst using the alpha source and weighting configuration in ptAlpha.
 
-#### 2.34.1. Function
+#### 2.35.1. Function
 
 **Python Call**
 
@@ -1498,7 +1548,7 @@ ret = axcl.ivps.alpha_blending(engine, pt_src, pt_overlay, t_offset, pt_alpha, p
 AX_S32 AX_IVPS_AlphaBlending(AX_IVPS_ENGINE_E eEngine, const AX_VIDEO_FRAME_T *ptSrc, const AX_VIDEO_FRAME_T *ptOverlay, const AX_IVPS_POINT_T tOffset, const AX_IVPS_ALPHA_T *ptAlpha, AX_VIDEO_FRAME_T *ptDst);
 ```
 
-#### 2.34.2. Parameters
+#### 2.35.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -1509,15 +1559,15 @@ AX_S32 AX_IVPS_AlphaBlending(AX_IVPS_ENGINE_E eEngine, const AX_VIDEO_FRAME_T *p
 | pt_alpha | dict &#124; None | Pointer to alpha source and weighting configuration. Must not be NULL. |
 | pt_dst | dict &#124; None | Caller-provided destination descriptor whose address and layout/capacity fields are inputs. The referenced data receives the output. |
 
-#### 2.34.3. Returns
+#### 2.35.3. Returns
 
 - `ret`: *int* — Success. A required pointer is NULL. eEngine is not The selected engine or blend path is not supported. Failure; returns an IVPS error code.
 
-#### 2.34.4. Note
+#### 2.35.4. Note
 
 Return type: `int`.
 
-#### 2.34.5. Example
+#### 2.35.5. Example
 
 ```python
 ret = axcl.ivps.alpha_blending(engine, pt_src, pt_overlay, t_offset, pt_alpha, pt_dst)
@@ -1527,11 +1577,11 @@ ret = axcl.ivps.alpha_blending(engine, pt_src, pt_overlay, t_offset, pt_alpha, p
 
 <a id="axcl.ivps.draw_osd"></a>
 
-### 2.35. axcl.ivps.draw_osd
+### 2.36. axcl.ivps.draw_osd
 
 Draw OSD bitmaps on a video frame. Overlays the supplied bitmap attributes on ptSrc using the selected engine.
 
-#### 2.35.1. Function
+#### 2.36.1. Function
 
 **Python Call**
 
@@ -1545,7 +1595,7 @@ ret = axcl.ivps.draw_osd(engine, pt_src, arr_bmp, num)
 AX_S32 AX_IVPS_DrawOsd(AX_IVPS_ENGINE_E eEngine, const AX_VIDEO_FRAME_T *ptSrc, const AX_OSD_BMP_ATTR_T arrBmp[], AX_U32 nNum);
 ```
 
-#### 2.35.2. Parameters
+#### 2.36.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -1554,15 +1604,15 @@ AX_S32 AX_IVPS_DrawOsd(AX_IVPS_ENGINE_E eEngine, const AX_VIDEO_FRAME_T *ptSrc, 
 | arr_bmp | list | Array of OSD bitmap attributes. Must not be NULL when nNum is non-zero. |
 | num | int | Number of OSD bitmap entries in arrBmp. |
 
-#### 2.35.3. Returns
+#### 2.36.3. Returns
 
 - `ret`: *int* — Success. A required pointer is NULL. eEngine is not The selected engine or OSD path is not supported. Failure; returns an IVPS error code.
 
-#### 2.35.4. Note
+#### 2.36.4. Note
 
 Return type: `int`.
 
-#### 2.35.5. Example
+#### 2.36.5. Example
 
 ```python
 ret = axcl.ivps.draw_osd(engine, pt_src, arr_bmp, num)
@@ -1572,11 +1622,11 @@ ret = axcl.ivps.draw_osd(engine, pt_src, arr_bmp, num)
 
 <a id="axcl.ivps.draw_mosaic"></a>
 
-### 2.36. axcl.ivps.draw_mosaic
+### 2.37. axcl.ivps.draw_mosaic
 
 Draw mosaic regions on a video frame. Applies mosaic processing to the regions described by tMosaic.
 
-#### 2.36.1. Function
+#### 2.37.1. Function
 
 **Python Call**
 
@@ -1590,7 +1640,7 @@ ret = axcl.ivps.draw_mosaic(engine, pt_src, t_mosaic, num)
 AX_S32 AX_IVPS_DrawMosaic(AX_IVPS_ENGINE_E eEngine, const AX_VIDEO_FRAME_T *ptSrc, AX_RGN_MOSAIC_T tMosaic[], AX_U32 nNum);
 ```
 
-#### 2.36.2. Parameters
+#### 2.37.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -1599,15 +1649,15 @@ AX_S32 AX_IVPS_DrawMosaic(AX_IVPS_ENGINE_E eEngine, const AX_VIDEO_FRAME_T *ptSr
 | t_mosaic | list | Array of mosaic region attributes. Must not be NULL when nNum is non-zero. |
 | num | int | Number of mosaic regions in tMosaic. |
 
-#### 2.36.3. Returns
+#### 2.37.3. Returns
 
 - `ret`: *int* — Success. A required pointer is NULL. eEngine is neither The selected engine or mosaic path is not supported. Failure; returns an IVPS error code.
 
-#### 2.36.4. Note
+#### 2.37.4. Note
 
 Return type: `int`.
 
-#### 2.36.5. Example
+#### 2.37.5. Example
 
 ```python
 ret = axcl.ivps.draw_mosaic(engine, pt_src, t_mosaic, num)
@@ -1617,11 +1667,11 @@ ret = axcl.ivps.draw_mosaic(engine, pt_src, t_mosaic, num)
 
 <a id="axcl.ivps.rotation"></a>
 
-### 2.37. axcl.ivps.rotation
+### 2.38. axcl.ivps.rotation
 
 Rotate, flip, or mirror a video frame. Applies the requested rotation and direction transforms to ptSrc and writes the result to ptDst.
 
-#### 2.37.1. Function
+#### 2.38.1. Function
 
 **Python Call**
 
@@ -1635,7 +1685,7 @@ ret = axcl.ivps.rotation(engine, pt_src, pt_dst, rotation, flip, mirror)
 AX_S32 AX_IVPS_Rotation(AX_IVPS_ENGINE_E eEngine, const AX_VIDEO_FRAME_T *ptSrc, AX_VIDEO_FRAME_T *ptDst, AX_IVPS_ROTATION_E eRotation, AX_BOOL bFlip, AX_BOOL bMirror);
 ```
 
-#### 2.37.2. Parameters
+#### 2.38.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -1646,15 +1696,15 @@ AX_S32 AX_IVPS_Rotation(AX_IVPS_ENGINE_E eEngine, const AX_VIDEO_FRAME_T *ptSrc,
 | flip | int | AX_TRUE enables vertical flip; AX_FALSE disables it. |
 | mirror | int | AX_TRUE enables horizontal mirror; AX_FALSE disables it. |
 
-#### 2.37.3. Returns
+#### 2.38.3. Returns
 
 - `ret`: *int* — Success. eEngine is not Failure; returns an IVPS error code.
 
-#### 2.37.4. Note
+#### 2.38.4. Note
 
 Return type: `int`.
 
-#### 2.37.5. Example
+#### 2.38.5. Example
 
 ```python
 ret = axcl.ivps.rotation(engine, pt_src, pt_dst, rotation, flip, mirror)
@@ -1664,11 +1714,11 @@ ret = axcl.ivps.rotation(engine, pt_src, pt_dst, rotation, flip, mirror)
 
 <a id="axcl.ivps.get_buffer_size"></a>
 
-### 2.38. axcl.ivps.get_buffer_size
+### 2.39. axcl.ivps.get_buffer_size
 
 Get the required buffer size for an image with the given dimensions and format.
 
-#### 2.38.1. Function
+#### 2.39.1. Function
 
 **Python Call**
 
@@ -1682,7 +1732,7 @@ ret = axcl.ivps.get_buffer_size(u_width, u_height, format)
 AX_U64 AX_IVPS_GetBufferSize(AX_U16 uWidth, AX_U16 uHeight, AX_IMG_FORMAT_E eFormat);
 ```
 
-#### 2.38.2. Parameters
+#### 2.39.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -1690,15 +1740,15 @@ AX_U64 AX_IVPS_GetBufferSize(AX_U16 uWidth, AX_U16 uHeight, AX_IMG_FORMAT_E eFor
 | u_height | int | Image height in pixels. |
 | format | int | Image format. See AX_IMG_FORMAT_E. |
 
-#### 2.38.3. Returns
+#### 2.39.3. Returns
 
 - `ret`: *int* — Required buffer size in bytes.
 
-#### 2.38.4. Note
+#### 2.39.4. Note
 
 Return type: `int`.
 
-#### 2.38.5. Example
+#### 2.39.5. Example
 
 ```python
 ret = axcl.ivps.get_buffer_size(u_width, u_height, format)
@@ -1708,11 +1758,11 @@ ret = axcl.ivps.get_buffer_size(u_width, u_height, format)
 
 <a id="axcl.ivps.create"></a>
 
-### 2.39. axcl.ivps.create
+### 2.40. axcl.ivps.create
 
 Create a Region handle. Allocates and initializes a Region handle. The handle must be created before any Region operation (attach, update, detach, destroy).
 
-#### 2.39.1. Function
+#### 2.40.1. Function
 
 **Python Call**
 
@@ -1726,20 +1776,20 @@ h_region, ret = axcl.ivps.create()
 AX_S32 AX_RGN_Create(AX_RGN_HANDLE *hRegion);
 ```
 
-#### 2.39.2. Parameters
+#### 2.40.2. Parameters
 
 N/A
 
-#### 2.39.3. Returns
+#### 2.40.3. Returns
 
 - `h_region`: *int* — Pointer to the Region handle to be created. Must not be NULL.
 - `ret`: *int* — Success. Failure; returns an IVPS error code indicating the cause.
 
-#### 2.39.4. Note
+#### 2.40.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.39.5. Example
+#### 2.40.5. Example
 
 ```python
 h_region, ret = axcl.ivps.create()
@@ -1749,11 +1799,11 @@ h_region, ret = axcl.ivps.create()
 
 <a id="axcl.ivps.destroy"></a>
 
-### 2.40. axcl.ivps.destroy
+### 2.41. axcl.ivps.destroy
 
 Destroy a Region handle. Releases the resources associated with the specified Region handle. The handle must have been detached from all channels before calling this function.
 
-#### 2.40.1. Function
+#### 2.41.1. Function
 
 **Python Call**
 
@@ -1767,21 +1817,21 @@ ret = axcl.ivps.destroy(h_region)
 AX_S32 AX_RGN_Destroy(AX_RGN_HANDLE hRegion);
 ```
 
-#### 2.40.2. Parameters
+#### 2.41.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | h_region | int | Region handle to destroy. Must be a valid handle created by |
 
-#### 2.40.3. Returns
+#### 2.41.3. Returns
 
 - `ret`: *int* — Success. Failure; returns an IVPS error code.
 
-#### 2.40.4. Note
+#### 2.41.4. Note
 
 Return type: `int`.
 
-#### 2.40.5. Example
+#### 2.41.5. Example
 
 ```python
 ret = axcl.ivps.destroy(h_region)
@@ -1791,11 +1841,11 @@ ret = axcl.ivps.destroy(h_region)
 
 <a id="axcl.ivps.attach_to_chn"></a>
 
-### 2.41. axcl.ivps.attach_to_chn
+### 2.42. axcl.ivps.attach_to_chn
 
 Attach a Region handle to a target module channel. Associates the Region handle with the specified module/channel output path. Once attached, the Region content (OSD, line, polygon, mosaic, etc.) is overlaid onto the output of the target channel during processing.
 
-#### 2.41.1. Function
+#### 2.42.1. Function
 
 **Python Call**
 
@@ -1809,22 +1859,22 @@ ret = axcl.ivps.attach_to_chn(h_region, pt_rgn_chn)
 AX_S32 AX_RGN_AttachToChn(AX_RGN_HANDLE hRegion, const AX_MOD_CHN_T *ptRgnChn);
 ```
 
-#### 2.41.2. Parameters
+#### 2.42.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | h_region | int | Region handle to attach. Must be a valid handle created by |
 | pt_rgn_chn | dict &#124; None | Pointer to the target module and channel identifier. When s32ChnId is -1, the Region is attached at the group level. When targeting an IVPS output, this points to the IVPS output channel path. |
 
-#### 2.41.3. Returns
+#### 2.42.3. Returns
 
 - `ret`: *int* — Success. Failure; returns an IVPS error code.
 
-#### 2.41.4. Note
+#### 2.42.4. Note
 
 Return type: `int`.
 
-#### 2.41.5. Example
+#### 2.42.5. Example
 
 ```python
 ret = axcl.ivps.attach_to_chn(h_region, pt_rgn_chn)
@@ -1834,11 +1884,11 @@ ret = axcl.ivps.attach_to_chn(h_region, pt_rgn_chn)
 
 <a id="axcl.ivps.detach_from_chn"></a>
 
-### 2.42. axcl.ivps.detach_from_chn
+### 2.43. axcl.ivps.detach_from_chn
 
 Detach a Region handle from a target module channel. Removes the association between the Region handle and the specified module/channel output path. After detachment, the Region content no longer appears in the channel output.
 
-#### 2.42.1. Function
+#### 2.43.1. Function
 
 **Python Call**
 
@@ -1852,22 +1902,22 @@ ret = axcl.ivps.detach_from_chn(h_region, rgn_chn)
 AX_S32 AX_RGN_DetachFromChn(AX_RGN_HANDLE hRegion, const AX_MOD_CHN_T *pRgnChn);
 ```
 
-#### 2.42.2. Parameters
+#### 2.43.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | h_region | int | Region handle to detach. Must be a valid handle created by |
 | rgn_chn | dict &#124; None | Pointer to the target module and channel identifier. Must match the values used in the corresponding |
 
-#### 2.42.3. Returns
+#### 2.43.3. Returns
 
 - `ret`: *int* — Success. Failure; returns an IVPS error code.
 
-#### 2.42.4. Note
+#### 2.43.4. Note
 
 Return type: `int`.
 
-#### 2.42.5. Example
+#### 2.43.5. Example
 
 ```python
 ret = axcl.ivps.detach_from_chn(h_region, rgn_chn)
@@ -1877,11 +1927,11 @@ ret = axcl.ivps.detach_from_chn(h_region, rgn_chn)
 
 <a id="axcl.ivps.update"></a>
 
-### 2.43. axcl.ivps.update
+### 2.44. axcl.ivps.update
 
 Update the display content of a Region handle. Updates the overlay content (OSD, line, polygon, rectangle, mosaic, or corner rectangle) for the specified Region handle. The update takes effect on the next frame processed by the attached channel.
 
-#### 2.43.1. Function
+#### 2.44.1. Function
 
 **Python Call**
 
@@ -1895,22 +1945,22 @@ ret = axcl.ivps.update(h_region, pt_disp)
 AX_S32 AX_RGN_Update(AX_RGN_HANDLE hRegion, const AX_RGN_DISP_GROUP_T *ptDisp);
 ```
 
-#### 2.43.2. Parameters
+#### 2.44.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | h_region | int | Region handle to update. Must be a valid handle created by |
 | pt_disp | dict &#124; None | Pointer to the display group descriptor ( |
 
-#### 2.43.3. Returns
+#### 2.44.3. Returns
 
 - `ret`: *int* — Success. Failure; returns an IVPS error code.
 
-#### 2.43.4. Note
+#### 2.44.4. Note
 
 Return type: `int`.
 
-#### 2.43.5. Example
+#### 2.44.5. Example
 
 ```python
 ret = axcl.ivps.update(h_region, pt_disp)

@@ -14,7 +14,7 @@
 - [axCclCommDestroy](#axCclCommDestroy): Release a finalized or aborted communicator handle. This function does not implicitly finalize `comm`.
 - [axCclCommDevice](#axCclCommDevice): Query the logical device id bound to `comm`.
 - [axCclCommFinalize](#axCclCommFinalize): Finalize communicator resources and mark `comm` unusable.
-- [axCclCommGetAsyncError](#axCclCommGetAsyncError): Read and consume this communicator's asynchronous error notification.
+- [axCclCommGetAsyncError](#axCclCommGetAsyncError): Read the communicator's asynchronous error status.
 - [axCclCommInitAll](#axCclCommInitAll): Create one communicator per device within a single process (multi-device-per-thread).
 - [axCclCommInitRank](#axCclCommInitRank): Create a single communicator by rank (NCCL-style convenience).
 - [axCclCommInitRootInfo](#axCclCommInitRootInfo): Create a communicator from broadcasted root information (recommended bootstrap path).
@@ -25,7 +25,7 @@
 - [axCclGetErrorString](#axCclGetErrorString): Description string for an error code returned by a CCL API.
 - [axCclGetRootInfo](#axCclGetRootInfo): Generate bootstrap root information on rank 0.
 - [axCclGetVersion](#axCclGetVersion): Return the CCL library build version.
-- [axCclGroupEnd](#axCclGroupEnd): Prepare and enqueue every rank in the current group.
+- [axCclGroupEnd](#axCclGroupEnd): Prepare and submit every rank in the current group.
 - [axCclGroupStart](#axCclGroupStart): Collect coordinated rounds and matched Send/Recv calls on one Host thread.
 - [axCclInit](#axCclInit): Initialize the CCL module.
 - [axCclRecv](#axCclRecv): Receive `count` elements from rank `peer`.
@@ -65,11 +65,11 @@ AX_CCL_EXPORT axclError axCclAllGather(const void *sendbuff, void *recvbuff, siz
 
 #### Note
 
-Supports all declared storage types, 1..8 ranks, and sendcount >= 0. Results use logical rank order, regardless of physical ring order. Allocate worldSize * sendcount elements in recvbuff. With AX_CCL_IN_PLACE, input must already be at recvbuff + rank * sendcount * sizeof(dtype); passing that exact slice pointer is also supported. Other overlap is invalid. Use explicit GroupStart/End or one bare call per rank as for AllReduce; synchronize all participating streams before reading results. Bit patterns are copied unchanged (including NaNs and signed zeros).
+Supports all declared storage types, 1..4 ranks, and sendcount >= 0. Results use logical rank order, regardless of physical ring order. Allocate worldSize * sendcount elements in recvbuff. With AX_CCL_IN_PLACE, input must already be at recvbuff + rank * sendcount * sizeof(dtype); passing that exact slice pointer is also supported. Other overlap is invalid. Use explicit GroupStart/End or one bare call per rank as for AllReduce; wait on this rank's local stream completion Event (or synchronize `stream`) before reading results. Bit patterns are copied unchanged (including NaNs and signed zeros).
 
 #### Returns
 
-- `AXCL_SUCC`: The operation was accepted (collected in a group, recorded, or enqueued).
+- `AXCL_SUCC`: The call was collected in a Group, recorded while waiting for other ranks, or submitted. In the default async mode, actual submission confirms only Host send completion.
 - `others`: Failure.
 
 <br>
@@ -100,12 +100,12 @@ AX_CCL_EXPORT axclError axCclAllReduce(const void *sendbuff, void *recvbuff, siz
 
 #### Returns
 
-- `AXCL_SUCC`: The operation was accepted (collected in a group, recorded, or enqueued).
+- `AXCL_SUCC`: The call was collected in a Group, recorded while waiting for other ranks, or submitted. In the default async mode, actual submission confirms only Host send completion.
 - `others`: Failure.
 
 #### Note
 
-Use explicit [axCclGroupStart](#axCclGroupStart) / [axCclGroupEnd](#axCclGroupEnd), or one bare call per rank. A successful return only means the operation was accepted; synchronize every participating stream before reading `recvbuff`. Every rank must pass the same `count`, `dtype` and `op`, in the same call order. `sendbuff` and `recvbuff` are Device memory allocated with [axclrtMalloc](memory_api.md#axclrtMalloc) on the communicator's device, each span within one allocation, and must stay valid until the operation completes. In-place operation uses `sendbuff` == `recvbuff` or [AX_CCL_IN_PLACE](reference/macro.md#AX_CCL_IN_PLACE); partial overlap is rejected. A `count` of zero is valid.
+Use explicit [axCclGroupStart](#axCclGroupStart) / [axCclGroupEnd](#axCclGroupEnd), or one bare call per rank. A successful return only means the operation was accepted (or enqueued); wait on this rank's local `stream` completion Event (or synchronize `stream`) before reading `recvbuff` or overwriting `sendbuff`, and check [axCclCommGetAsyncError](#axCclCommGetAsyncError) for asynchronous errors. Every rank must pass the same `count`, `dtype` and `op`, in the same call order. `sendbuff` and `recvbuff` are Device memory allocated with [axclrtMalloc](memory_api.md#axclrtMalloc) on the communicator's device, each span within one allocation, and must stay valid until local stream completion. In-place operation uses `sendbuff` == `recvbuff` or [AX_CCL_IN_PLACE](reference/macro.md#AX_CCL_IN_PLACE); partial overlap is rejected. A `count` of zero is valid.
 
 <br>
 
@@ -134,12 +134,12 @@ AX_CCL_EXPORT axclError axCclAllToAll(const void *sendbuff, void *recvbuff, size
 
 #### Returns
 
-- `AXCL_SUCC`: The operation was accepted (collected in a group, recorded, or enqueued).
+- `AXCL_SUCC`: The call was collected in a Group, recorded while waiting for other ranks, or submitted. In the default async mode, actual submission confirms only Host send completion.
 - `others`: Failure.
 
 #### Note
 
-Supports all declared storage types in one 1..8-rank process; not supported on the multi-process route. Provide worldSize * count elements per active buffer; count zero is valid. One call per rank is collected by Group or bare calls; the last arrival validates and enqueues the complete exchange. Use the Context captured at communicator creation. IN_PLACE resolves sendbuff to recvbuff; IN_PLACE as recvbuff is rejected. Overlapping send/receive ranges are copied to temporary Device storage before receive writes; receive ranges must not overlap each other. Temporary storage persists until the communicator is finalized or aborted. Stream rebinding requires the same Context and completion proof for prior work.
+Supports all declared storage types for 1..4 ranks in both single-process and Linux multi-process modes (bare or inside a collective Group). Provide worldSize * count elements per active buffer; count zero is valid. In single-process mode, one call per rank is collected by Group or bare calls; the last arrival validates and enqueues the complete exchange. In multi-process mode, every rank submits its own call (or Group), validates cross-rank counts and owned Device Token-VA buffers, and enqueues its local snapshots, diagonal copy, and peer transfers onto `stream` before returning. As for ring collectives, rank 0 must see all participating Devices. Each pair with a nonzero transfer in either direction needs bidirectional C2C reachability, and its lower rank must see both physical Devices. Unavailable links or visibility are rejected before enqueuing the exchange or any operation in its Group. Use the Context captured at communicator creation. IN_PLACE resolves sendbuff to recvbuff; IN_PLACE as recvbuff is rejected. Overlapping send/receive ranges are copied to temporary Device storage before receive writes; receive ranges must not overlap each other. Temporary storage persists until the communicator is finalized or aborted. Switching to a different stream on the same Context is ordered by internal Event dependencies. On the success path, local `stream` completion covers stream-ordered read/write reuse of local `sendbuff` and `recvbuff`; see the top-level local stream completion contract for Host [axclrtFree](memory_api.md#axclrtFree).
 
 <br>
 
@@ -175,7 +175,7 @@ Counts/displacements are Host arrays, copied during the call. Values must be non
 
 #### Returns
 
-- `AXCL_SUCC`: The operation was accepted (collected in a group, recorded, or enqueued).
+- `AXCL_SUCC`: The call was collected in a Group, recorded while waiting for other ranks, or submitted. In the default async mode, actual submission confirms only Host send completion.
 - `others`: Failure.
 
 <br>
@@ -203,7 +203,7 @@ AX_CCL_EXPORT axclError axCclBarrier(axCclComm comm, axclrtStream stream);
 
 #### Returns
 
-- `AXCL_SUCC`: The operation was accepted (collected in a group, recorded, or enqueued).
+- `AXCL_SUCC`: The call was collected in a Group, recorded while waiting for other ranks, or submitted. In the default async mode, actual submission confirms only Host send completion.
 - `others`: Failure.
 
 <br>
@@ -234,7 +234,7 @@ AX_CCL_EXPORT axclError axCclBroadcast(const void *sendbuff, void *recvbuff, siz
 
 #### Returns
 
-- `AXCL_SUCC`: The operation was accepted (collected in a group, recorded, or enqueued).
+- `AXCL_SUCC`: The call was collected in a Group, recorded while waiting for other ranks, or submitted. In the default async mode, actual submission confirms only Host send completion.
 - `others`: Failure.
 
 #### Note
@@ -268,7 +268,7 @@ AX_CCL_EXPORT axclError axCclCommAbort(axCclComm comm);
 
 #### Note
 
-Successful abort releases an idle or previously used domain after bounded queries prove every historical application stream is complete and healthy; Abort itself does not wait for application streams. Pending automatic initialization may also be cancelled; Abort returns only after initialization has stopped using borrowed Contexts. Destroy every rank's handle afterwards; Finalize is not required after a successful abort. Bare calls still waiting for other ranks are discarded. Once Abort reaches the domain, admission stays closed even if Abort fails: the domain accepts no new operations. While work is still running or another thread is submitting, Abort fails and retains resources: no supported hardware stop fence is available. Synchronize the participating streams, then retry Abort or call [axCclCommFinalize](#axCclCommFinalize). On the multi-process route, Abort succeeds only before any work was submitted; afterwards it fails and the domain becomes failed. An uncertain or failed domain returns its persistent failure; keep streams, contexts and buffers alive for recovery. Cannot be called inside a group. Abort does not stop an in-flight hardware task.
+Successful abort releases an idle or previously used domain after bounded queries prove every historical application stream is complete and healthy; Abort itself does not wait for application streams. Pending automatic initialization may also be cancelled; Abort returns only after initialization has stopped using borrowed Contexts. Destroy every rank's handle afterwards; Finalize is not required after a successful abort. Bare calls still waiting for other ranks are discarded. Once Abort reaches the domain, admission stays closed even if Abort fails: the domain accepts no new operations. While work is still running or another thread is submitting, Abort fails and retains resources: no supported hardware stop fence is available. Synchronize the participating streams, then retry Abort or call [axCclCommFinalize](#axCclCommFinalize). On the multi-process route, Abort can roll back pre-launch resources. For a recorded local-enqueue failure it can also release after the Worker and all ranks confirm that hardware work finished, cancelled rounds will not run, and the streams have drained. An incomplete proof returns AXCL_ERR_CCL_RESOURCES_HELD and the call may be retried. For transfers with a private release ticket, Abort can also confirm the last submitted sequence and healthy stream drain with each participating peer. Keep the participating processes alive and retry Abort on all of them. A missing peer or an unknown device outcome grants no release permission. A completed earlier transfer remains independent of later unresolved work. Finalize continues to return the first communication error. Keep streams, contexts and buffers alive until cleanup is confirmed. Cannot be called inside a group. Active hardware work must finish before release.
 
 <br>
 
@@ -324,7 +324,7 @@ AX_CCL_EXPORT axclError axCclCommDeregister(axCclComm comm, void *handle);
 
 #### Note
 
-Returns AXCL_ERR_CCL_INVALID_STATE while accepted work still uses the registration; the registration stays valid; retry after that work completes. A successful [axCclCommFinalize](#axCclCommFinalize) or [axCclCommAbort](#axCclCommAbort) releases the registrations owned by the domain, so they need not be deregistered first. Cannot be called inside a group.
+Single-process only. Returns AXCL_ERR_CCL_UNSUPPORT on the multi-process route after automatic initialization determines the process layout. Returns AXCL_ERR_CCL_INVALID_STATE while accepted work still uses the registration; the registration stays valid; retry after that work completes. A successful [axCclCommFinalize](#axCclCommFinalize) or [axCclCommAbort](#axCclCommAbort) releases the registrations owned by the domain, so they need not be deregistered first. Cannot be called inside a group.
 
 <br>
 
@@ -414,9 +414,11 @@ AX_CCL_EXPORT axclError axCclCommFinalize(axCclComm comm);
 
 ### axCclCommGetAsyncError
 
-Read and consume this communicator's asynchronous error notification.
+Read the communicator's asynchronous error status.
 
-Returns AXCL_SUCC with `err` == AXCL_SUCC when no notification is pending. Pending automatic initialization is queried without waiting for the other ranks; initialization failure is reported here. No error does not imply readiness. Queries all collective and P2P application streams used by the domain without waiting behind their queued work, with a bounded total Device query budget of about 1000 ms (up to about 16 s on the multi-process route, which also queries the other processes). A query failure is returned as the function result, not in `err`. Device-side CCL failures and skipped CCL tasks remain queryable after ordinary stream synchronization. The first observed error terminates the domain and blocks later launches. Each communicator reports that error once; consuming the notification does not clear the failed state or prove hardware completion. Compatible Host and Device software versions are required. Borrowed streams/contexts must stay alive through communicator finalization.
+On the same-host two- and four-rank multi-process routes, the call reads Host state without a synchronous Worker RPC or peer query. The first read starts SDK background refresh. A recorded first communication error is returned on every read for the lifetime of the communicator. AXCL_SUCC in `err` means no error was known at the latest fresh sample. AXCL_ERR_CCL_NOT_READY means the first sample is pending. AXCL_ERR_CCL_STATUS_STALE means a refresh failed or the sample expired. Both states are retryable.
+
+Other routes return AXCL_SUCC with `err` == AXCL_SUCC when no notification is pending. Pending automatic initialization is queried without waiting for the other ranks; initialization failure is reported here. No error does not imply readiness. Queries all collective and P2P application streams used by the domain without waiting behind their queued work, with a bounded total Device query budget of about 1000 ms (up to about 16 s on the multi-process route, which also queries the other processes). A query failure is returned as the function result, not in `err`. Device-side CCL failures and skipped CCL tasks remain queryable after ordinary stream synchronization. The first observed error terminates the domain and blocks later launches. On the notification path each communicator reports the error once. Consuming the notification does not clear the failed state or prove hardware completion. Compatible Host and Device software versions are required. Borrowed streams/contexts must stay alive through communicator finalization.
 
 #### Function
 
@@ -429,7 +431,7 @@ AX_CCL_EXPORT axclError axCclCommGetAsyncError(axCclComm comm, axclError *err);
 | Name | Direction | Description |
 |---|---|---|
 | comm | in | Communicator. |
-| err | out | Receives the pending asynchronous error, or AXCL_SUCC. Must not be NULL. |
+| err | out | Receives the communication status or asynchronous error. Must not be NULL. |
 
 #### Returns
 
@@ -459,7 +461,7 @@ AX_CCL_EXPORT axclError axCclCommInitAll(axCclComm *comms, int32_t count, const 
 | Name | Direction | Description |
 |---|---|---|
 | comms | out | Array of length `count` that receives the communicators. Must not be NULL; on failure no communicator is returned. |
-| count | in | Number of communicators / devices, in [1, 8]. |
+| count | in | Number of communicators / devices, in [1, 4]. |
 | deviceIds | in | Array of length `count` with the logical device id for each communicator. Must not be NULL; ids must be distinct and in [0, [axclrtGetDeviceCount](device_api.md#axclrtGetDeviceCount)() - 1]. |
 
 #### Returns
@@ -469,7 +471,7 @@ AX_CCL_EXPORT axclError axCclCommInitAll(axCclComm *comms, int32_t count, const 
 
 #### Note
 
-Supports 1 to 8 distinct logical Device IDs in one Host process. Four devices are the primary current topology; the implementation accepts the full protocol range. Activate every listed Device with [axclrtSetDevice](device_api.md#axclrtSetDevice) first; each communicator uses that Device's default Context. Array order assigns logical ranks only; it does not declare a ring. For ring collectives, ranks are ordered along the physical C2C chain reported by each Device's topology (its previous and next neighbor), not by array order or chip ID. The listed Devices must all be found on that chain, and the C2C link from each rank to the next, including from the last rank back to the first, must be online; otherwise this call fails. The ring is connected before return, so a bare collective of one rank does not wait for the other ranks to call. If the calling thread has a current Context, it is restored before return; otherwise the thread may be left bound to the default Context of a listed Device. InitAll always uses the single-process route, even when the diagnostic AXCCL_MULTIPROCESS override is "1". Cannot be called inside a group.
+Supports 1 to 4 distinct logical Device IDs in one Host process. Activate every listed Device with [axclrtSetDevice](device_api.md#axclrtSetDevice) first; each communicator uses that Device's default Context. Array order assigns logical ranks only; it does not declare a ring. For ring collectives, ranks are ordered along the physical C2C chain reported by each Device's topology (its previous and next neighbor), not by array order or chip ID. The listed Devices must all be found on that chain, and the C2C link from each rank to the next, including from the last rank back to the first, must be online; otherwise this call fails. The ring is connected before return, so a bare collective of one rank does not wait for the other ranks to call. If the calling thread has a current Context, it is restored before return; otherwise the thread may be left bound to the default Context of a listed Device. On an uncertain bootstrap failure the SDK returns no communicator handles and retains internal ownership. Module Finalize can fail even with multiple initialization references. Keep the associated Devices active and their Contexts and Runtime resources alive for recovery. InitAll always uses the single-process route, even when the diagnostic AXCCL_MULTIPROCESS override is "1". Cannot be called inside a group.
 
 <br>
 
@@ -494,7 +496,7 @@ AX_CCL_EXPORT axclError axCclCommInitRank(axCclComm *comm, int32_t deviceId, con
 | comm | out | Receives the communicator. Same as in [axCclCommInitRootInfo](#axCclCommInitRootInfo). |
 | deviceId | in | Logical (virtual) device id. Same as in [axCclCommInitRootInfo](#axCclCommInitRootInfo). |
 | uniqueId | in | Root info shared by all ranks; the `rootInfo` of [axCclCommInitRootInfo](#axCclCommInitRootInfo). |
-| worldSize | in | Total number of ranks, in [1, 8]. |
+| worldSize | in | Total number of ranks, in [1, 4]. |
 | rank | in | This communicator's rank, in [0, worldSize - 1]. |
 
 #### Returns
@@ -523,7 +525,7 @@ AX_CCL_EXPORT axclError axCclCommInitRootInfo(axCclComm *comm, int32_t deviceId,
 | comm | out | Receives the communicator bound to `deviceId` as `rank`. Must not be NULL; set to NULL on failure. |
 | deviceId | in | Logical (virtual) device id visible to this process, range [0, [axclrtGetDeviceCount](device_api.md#axclrtGetDeviceCount)() - 1]. Must be the calling thread's current device. |
 | rootInfo | in | Root info generated by [axCclGetRootInfo](#axCclGetRootInfo) and broadcast unchanged to all ranks. Must not be NULL. |
-| worldSize | in | Total number of ranks in the communicator, in [1, 8]. Every rank must pass the same value. |
+| worldSize | in | Total number of ranks in the communicator, in [1, 4]. Every rank must pass the same value. |
 | rank | in | This communicator's rank, in [0, worldSize - 1]; each rank is used once. |
 
 #### Returns
@@ -533,7 +535,7 @@ AX_CCL_EXPORT axclError axCclCommInitRootInfo(axCclComm *comm, int32_t deviceId,
 
 #### Note
 
-The calling thread's current Context must belong to `deviceId`, for example after [axclrtSetDevice](device_api.md#axclrtSetDevice) or [axclrtCreateContext](context_api.md#axclrtCreateContext). The communicator borrows that Context; keep it alive until [axCclCommFinalize](#axCclCommFinalize) or [axCclCommAbort](#axCclCommAbort) returns. This call registers the rank and returns without waiting for the other ranks; one thread may initialize several ranks in any order. Cannot be called inside a group. Every declared rank must call it before data calls, [axCclGroupEnd](#axCclGroupEnd), [axCclCommRegister](#axCclCommRegister) or [axCclRedOpCreatePreMulSum](#axCclRedOpCreatePreMulSum) can proceed; those calls wait until all ranks have joined. Ranks not involved in a P2P transfer must still initialize, then may stay idle for that transfer. Missing ranks or a timeout never cause a fallback to the single-process route. On Linux, the process layout is detected automatically: the single-process route is used when all ranks are in one process, and the multi-process route when every rank is in a distinct process. Other layouts (several ranks in some of several processes) fail. [axCclCommGetAsyncError](#axCclCommGetAsyncError) reports initialization failures that occur after this call returns. The multi-process route requires the same Host, effective UID and network namespace, one rank per process, and distinct physical Devices. Rank 0 must see every Device; for each P2P pair, the lower rank must see both Devices. Up to 8 ranks are supported; hardware validation covers two processes/Devices. Built-in ring collectives (AllReduce, Reduce, Broadcast, AllGather, ReduceScatter, Gather, Scatter, Barrier), Send/Recv and single-communicator groups are supported across processes; AllToAll[V], buffer registration and custom reductions are not. A single-process communicator keeps all features. Each process's group contains at most 32 calls on one Context/Stream, and contains either only P2P calls or only collectives. On the multi-process route every rank must reach [axCclCommFinalize](#axCclCommFinalize) before releasing its Stream/Context. Uncertain Device work retains existing resources. The diagnostic environment variable AXCCL_MULTIPROCESS selects automatic detection unless it is exactly "0" or "1". "0" forces the legacy single-process route; "1" forces the legacy multi-process route, whose initialization waits for all ranks. Legacy partial-world local submission or P2P without initializing unrelated ranks requires "0". Ordinary complete-world applications need no override.
+The calling thread's current Context must belong to `deviceId`, for example after [axclrtSetDevice](device_api.md#axclrtSetDevice) or [axclrtCreateContext](context_api.md#axclrtCreateContext). The communicator borrows that Context; keep it alive until [axCclCommFinalize](#axCclCommFinalize) or [axCclCommAbort](#axCclCommAbort) returns. This call registers the rank and returns without waiting for the other ranks; one thread may initialize several ranks in any order. Cannot be called inside a group. Every declared rank must call it before data calls, [axCclGroupEnd](#axCclGroupEnd), [axCclCommRegister](#axCclCommRegister) or [axCclRedOpCreatePreMulSum](#axCclRedOpCreatePreMulSum) can proceed; those calls wait until all ranks have joined. Ranks not involved in a P2P transfer must still initialize, then may stay idle for that transfer. Missing ranks or a timeout never cause a fallback to the single-process route. On Linux, the process layout is detected automatically: the single-process route is used when all ranks are in one process, and the multi-process route when every rank is in a distinct process. Other layouts (several ranks in some of several processes) fail. [axCclCommGetAsyncError](#axCclCommGetAsyncError) reports initialization failures that occur after this call returns. The multi-process route requires the same Host, effective UID and network namespace, one rank per process, and distinct physical Devices. Rank 0 must see every Device; for each P2P pair, the lower rank must see both Devices. Up to 4 ranks are supported; hardware validation covers two processes/Devices. Built-in ring collectives (AllReduce, Reduce, Broadcast, AllGather, ReduceScatter, Gather, Scatter, Barrier), AllToAll[V], Send/Recv and groups are supported across processes; buffer registration and custom reductions are not. A single-process communicator keeps all features. Each process's group contains at most 32 calls, either all collectives (including AllToAll[V]) or all P2P. A collective group may use multiple communicators and streams. Each call uses its communicator's bound Context, and all participating streams on the same Device share one Context. A P2P group uses one communicator and one Context, and may use one or more streams of that Context. See [axCclGroupStart](#axCclGroupStart). On the multi-process route every rank must reach [axCclCommFinalize](#axCclCommFinalize) before releasing its Stream/Context. Uncertain Device work retains existing resources. The diagnostic environment variable AXCCL_MULTIPROCESS selects automatic detection unless it is exactly "0" or "1". "0" forces the legacy single-process route; "1" forces the legacy multi-process route, whose initialization waits for all ranks. Legacy partial-world local submission or P2P without initializing unrelated ranks requires "0". Ordinary complete-world applications need no override.
 
 <br>
 
@@ -601,7 +603,7 @@ Requires a valid current Context; the implementation temporarily selects the com
 
 Deinitialize the CCL module and release module-wide resources.
 
-Each call releases one [axCclInit](#axCclInit) reference; only the final call releases module-wide resources.
+Each successful call releases one [axCclInit](#axCclInit) reference. The final successful call also releases module-wide resources.
 
 #### Function
 
@@ -620,7 +622,7 @@ N/A
 
 #### Note
 
-Finalize and destroy all communicators before the final [axCclFinalize](#axCclFinalize); otherwise it fails and the module stays initialized. It cannot be called inside a group.
+Finalize and destroy all communicators before the final [axCclFinalize](#axCclFinalize); otherwise it fails and the module stays initialized. It cannot be called inside a group. After an uncertain [axCclCommInitAll](#axCclCommInitAll) bootstrap failure, Finalize can fail even with multiple initialization references and no returned communicator handles. The references and affected resources are retained. Keep the associated Devices, Contexts and Runtime resources alive for recovery.
 
 <br>
 
@@ -650,7 +652,7 @@ AX_CCL_EXPORT axclError axCclGather(const void *sendbuff, void *recvbuff, size_t
 
 #### Returns
 
-- `AXCL_SUCC`: The operation was accepted (collected in a group, recorded, or enqueued).
+- `AXCL_SUCC`: The call was collected in a Group, recorded while waiting for other ranks, or submitted. In the default async mode, actual submission confirms only Host send completion.
 - `others`: Failure.
 
 #### Note
@@ -747,9 +749,9 @@ AX_CCL_EXPORT axclError axCclGetVersion(int32_t *major, int32_t *minor, int32_t 
 
 ### axCclGroupEnd
 
-Prepare and enqueue every rank in the current group.
+Prepare and submit every rank in the current group.
 
-Only the outermost GroupEnd enqueues; it waits for automatic initialization readiness first. A successful return does not imply execution completion. Synchronize all rank streams before reusing/freeing any peer-accessible buffer. Device resources persist between rounds and are released by [axCclCommFinalize](#axCclCommFinalize), which synchronizes the participating streams. Keep all participating streams/contexts alive through CommFinalize. On partial/uncertain launch the domain is terminal; its resources must remain alive for operator recovery, even after late completion. A failed or skipped CCL task leaves a persistent error that later checks still report, even if the application already synchronized the stream. Keeping borrowed stream/context handles alive is mandatory; using freed handles violates Runtime API preconditions and is not detected by this interface.
+Only the outermost GroupEnd submits work. It waits for automatic initialization readiness first. For multiple streams on one Device, GroupEnd inserts entry and exit dependencies: every operation waits for all participating streams' preceding work, and subsequent work on any participating stream waits for all of this Group's work on that Device. This does not synchronize the Host or propagate a source stream's asynchronous errors; check all participating streams and communicator errors. With default async submission, a successful outermost GroupEnd confirms Host send completion and enqueues every participating stream's work before return. With a matching Worker, a group containing one non-empty in-place BF16 SUM AllReduce on a connected same-host 2- or 4-rank multi-process domain uses local enqueue by default and returns after ordered local Runtime submission. The background verifies Worker enqueue and cross-rank agreement before releasing the task. The first submission using this path waits for the local Worker enqueue reply. A later Event on the communication stream still follows execution. On the success path, a local Event recorded on a participating stream after GroupEnd (and waited on via [axclrtStreamWaitEvent](event_api.md#axclrtStreamWaitEvent)) suffices before a local consumer stream reads this rank's `recvbuff` or overwrites `sendbuff` (see the top-level local stream completion contract for Host [axclrtFree](memory_api.md#axclrtFree) and error checking). Check [axCclCommGetAsyncError](#axCclCommGetAsyncError) to observe Worker enqueue and execution errors. Device resources persist between rounds and are released by [axCclCommFinalize](#axCclCommFinalize), which synchronizes the participating streams. Keep all participating streams/contexts alive through CommFinalize. On partial/uncertain launch the domain is terminal; its resources must remain alive for operator recovery, even after late completion. A failed or skipped CCL task leaves a persistent error that later checks still report, even if the application already synchronized the stream. Keeping borrowed stream/context handles alive is mandatory; using freed handles violates Runtime API preconditions and is not detected by this interface.
 
 #### Function
 
@@ -763,7 +765,8 @@ N/A
 
 #### Returns
 
-- `AXCL_SUCC`: An inner group was closed, or the outermost group was enqueued.
+- `AXCL_SUCC`: An inner group was closed, or the outermost group was submitted.
+- `AXCL_ERR_CCL_QUEUE_FULL`: The local enqueue path did not accept the Group. Rebuild the same Group and retry.
 - `others`: Failure.
 
 #### Note
@@ -795,7 +798,7 @@ N/A
 
 #### Note
 
-Group state is per Host thread. Requires a successful [axCclInit](#axCclInit). Nested groups are supported; only the outermost GroupEnd prepares and enqueues. Each collective round needs one call per rank with matching shape/type/operator. Single-process mode supports multiple and mixed rounds, multiple communicators, AllToAll[V], and matched P2P calls. Calls only validate and collect their arguments without waiting for initialization; the outermost GroupEnd waits for readiness. Each communicator/rank uses one context/stream; the whole Group is validated, including ordering cycles, before any enqueue. A P2P group instead matches each directed peer's Send/Recv calls in FIFO order; inactive ranks need not submit data after complete-world automatic initialization. They must still initialize. See axCclSend for restrictions. The first failing call inside the group is reported again by GroupEnd, and a validation error cancels the whole group. Use the same Host thread for subsequent rounds and finalization. Multi-process mode supports single-communicator pure P2P or pure collective Groups, at most 32 calls per process on one Context/Stream. See axCclSend for peer matching and batch restrictions. Module init/finalize, communicator creation/finalize/destroy/abort, [axCclCommGetAsyncError](#axCclCommGetAsyncError) and buffer registration cannot be called inside a group. Applications must serialize unrelated communicators sharing a device/stream outside this coordinated Group; no automatic concurrent-communicator scheduler is provided. A terminal domain blocks later launches.
+Group state is per Host thread. Requires a successful [axCclInit](#axCclInit). Nested groups are supported. Only the outermost GroupEnd prepares and submits work. By default it waits for Host send completion. Each collective round needs one call per rank with matching shape/type/operator. Single-process mode supports multiple and mixed rounds, multiple communicators, AllToAll[V], and matched P2P calls. Calls validate and collect their arguments. The outermost GroupEnd waits for initialization readiness and validates the whole Group, including ordering cycles, before submission. Participating streams on the same Device use one Context within a Group. Host CPU regression tests cover changing Context and stream on the same Device between single-process AllReduce Groups. Keep the original and new Contexts and streams alive until the communicator is finalized successfully. See [axCclSend](#axCclSend), [axCclAllToAll](#axCclAllToAll) and [axCclAllToAllV](#axCclAllToAllV) for their operation-specific binding rules. A P2P group instead matches each directed peer's Send/Recv calls in FIFO order; inactive ranks need not submit data after complete-world automatic initialization. They must still initialize. See axCclSend for restrictions. The first failing call inside the group is reported again by GroupEnd, and a validation error cancels the whole group. Use the same Host thread for subsequent rounds and finalization. A multi-process Group contains at most 32 calls per process, either all collectives (including [axCclAllToAll](#axCclAllToAll) and [axCclAllToAllV](#axCclAllToAllV)) or all P2P. A collective Group may use multiple streams on one communicator or across multiple communicators. Each call uses its communicator's bound Context, and all participating streams on the same Device share one Context. A P2P Group uses one communicator and one Context, and may use one or more streams of that Context. See [axCclSend](#axCclSend) for peer matching and batch restrictions. Module init/finalize, communicator creation/finalize/destroy/abort, [axCclCommGetAsyncError](#axCclCommGetAsyncError) and buffer registration cannot be called inside a group. Within this Host process, different streams sharing a Device are ordered by internal Event dependencies, including across communicators. Ranks must issue communication in a consistent Host order. Use one stream or application Events for additional application ordering. A terminal domain blocks later launches.
 
 <br>
 
@@ -849,7 +852,7 @@ AX_CCL_EXPORT axclError axCclRecv(void *recvbuff, size_t count, axCclDataType dt
 
 #### Returns
 
-- `AXCL_SUCC`: The call was accepted (collected in a group or enqueued).
+- `AXCL_SUCC`: Inside a Group, the call was collected for the outermost [axCclGroupEnd](#axCclGroupEnd). A bare call was submitted. In the default async mode, success confirms only Host send completion. After both matched calls are submitted, check Worker enqueue and execution errors with [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream) and [axCclCommGetAsyncError](#axCclCommGetAsyncError).
 - `others`: Failure.
 
 #### Note
@@ -952,7 +955,7 @@ AX_CCL_EXPORT axclError axCclReduce(const void *sendbuff, void *recvbuff, size_t
 
 #### Returns
 
-- `AXCL_SUCC`: The operation was accepted (collected in a group, recorded, or enqueued).
+- `AXCL_SUCC`: The call was collected in a Group, recorded while waiting for other ranks, or submitted. In the default async mode, actual submission confirms only Host send completion.
 - `others`: Failure.
 
 #### Note
@@ -987,7 +990,7 @@ AX_CCL_EXPORT axclError axCclReduceScatter(const void *sendbuff, void *recvbuff,
 
 #### Returns
 
-- `AXCL_SUCC`: The operation was accepted (collected in a group, recorded, or enqueued).
+- `AXCL_SUCC`: The call was collected in a Group, recorded while waiting for other ranks, or submitted. In the default async mode, actual submission confirms only Host send completion.
 - `others`: Failure.
 
 #### Note
@@ -1028,7 +1031,7 @@ Root's `sendbuff` holds worldSize * recvcount elements. Non-root ranks may pass 
 
 #### Returns
 
-- `AXCL_SUCC`: The operation was accepted (collected in a group, recorded, or enqueued).
+- `AXCL_SUCC`: The call was collected in a Group, recorded while waiting for other ranks, or submitted. In the default async mode, actual submission confirms only Host send completion.
 - `others`: Failure.
 
 <br>
@@ -1058,9 +1061,9 @@ AX_CCL_EXPORT axclError axCclSend(const void *sendbuff, size_t count, axCclDataT
 
 #### Returns
 
-- `AXCL_SUCC`: The call was accepted (collected in a group or enqueued).
+- `AXCL_SUCC`: Inside a Group, the call was collected for the outermost [axCclGroupEnd](#axCclGroupEnd). A bare call was submitted. In the default async mode, success confirms only Host send completion. After both matched calls are submitted, check Worker enqueue and execution errors with [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream) and [axCclCommGetAsyncError](#axCclCommGetAsyncError).
 - `others`: Failure.
 
 #### Note
 
-Single-process domains support 1..8 ranks, count zero, and all storage types. `peer` must be in [0, worldSize - 1]. Self Send/Recv (`peer` equal to this rank) requires both matched sides in a Group and copies locally on the Device. Buffers are device addresses aligned to the element width; IN_PLACE is unsupported. Both peers must have registered communicators. Only these two peers execute; other ranks need not submit an operation. Use the context captured at CommInitRootInfo (the default context for CommInitAll). Rebinding to a different/default application stream requires the same Context and bounded proof that all prior parent/pair work is complete. A bare successful call has enqueued its own side. The caller must submit compatible opposite roles/counts/types in the same per-pair order before synchronizing; bare calls are not reordered or held on the Host. A P2P Group must contain both sides of each transfer; it may reorder jobs and supports reciprocal transfers with distinct buffers. On one device, no receive range may overlap any send or other receive in that group. An exact alias of one matched self-copy is permitted. Mixed P2P/collective Groups validate complete phases and ordering before enqueue. Complete previously unmatched bare submissions before submitting a P2P Group; while any bare Send/Recv of the domain is unmatched, a Group or a stream change on its Devices returns AXCL_ERR_CCL_INVALID_STATE without enqueueing anything: submit the missing peer calls and retry. Finalize with unmatched submissions instead makes the domain terminal and retains resources. Keep streams, contexts and buffers alive until completion; serialize other domains sharing these devices. In Linux multi-process mode, a bare call waits until the matching peer's single call is submitted and both sides are enqueued. A pure P2P Group collects at most 32 calls per process on one Context/Stream in the same domain. Each pair's number of calls must match across processes; opposite roles/counts/types match in per-direction FIFO order, with local interleaving allowed to differ. Only the participating pairs (and ranks connected to them) synchronize for P2P submission. Automatic initialization first requires all declared ranks to initialize; nonparticipating ranks may then remain idle during the P2P transfer. Bare self-transfer is unsupported; grouped matched self-copy is supported. The group overlap rules above also apply. P2P and collectives must use separate multi-process Groups. Buffers must be Device memory allocated by the calling process with [axclrtMalloc](memory_api.md#axclrtMalloc) on the communicator's device; the whole span must lie in one allocation. Finalize still requires every rank.
+Single-process domains support 1..4 ranks, count zero, and all storage types. `peer` must be in [0, worldSize - 1]. Self Send/Recv (`peer` equal to this rank) requires both matched sides in a Group and copies locally on the Device. Buffers are device addresses aligned to the element width; IN_PLACE is unsupported. Both peers must have registered communicators. Only these two peers execute; other ranks need not submit an operation. Use the context captured at CommInitRootInfo (the default context for CommInitAll). Switching to a different/default application stream on the same Context is ordered by internal Event dependencies without requiring a Host completion query. On the success path, a local Event recorded on `stream` after the Send or Recv is enqueued (waited on via [axclrtStreamWaitEvent](event_api.md#axclrtStreamWaitEvent)) covers the final DMA read of `sendbuff` on the sender and the final DMA write plus cache maintenance of `recvbuff` on the receiver, enabling immediate stream-ordered reuse/overwrite independent of the peer's post-communication stream work. For Host [axclrtFree](memory_api.md#axclrtFree) of a receiver's underlying allocation, wait until both peers finish the transfer (or [axCclCommFinalize](#axCclCommFinalize)). The caller must submit compatible opposite roles/counts/types in the same per-pair order before synchronizing; bare calls are not reordered or held on the Host. A P2P Group must contain both sides of each transfer; it may reorder jobs and supports reciprocal transfers with distinct buffers. On one device, no receive range may overlap any send or other receive in that group. An exact alias of one matched self-copy is permitted. Mixed P2P/collective Groups validate complete phases and ordering before enqueue. Complete previously unmatched bare submissions before submitting a P2P Group; while any bare Send/Recv of the domain is unmatched, a Group or a stream change on its Devices returns AXCL_ERR_CCL_INVALID_STATE without enqueueing anything: submit the missing peer calls and retry. Finalize with unmatched submissions instead makes the domain terminal and retains resources. Keep streams and contexts alive through [axCclCommFinalize](#axCclCommFinalize). In Linux multi-process mode, a bare call waits for both sides of the matching transfer to submit their calls (and enqueues onto `stream` before returning). A pure P2P Group collects at most 32 calls per process on one communicator and one Context, and may use one or more streams of that Context. Each pair's number of calls must match across processes; opposite roles/counts/types match in per-direction FIFO order, with local interleaving allowed to differ. Only the participating pairs (and ranks connected to them) synchronize for P2P submission. Automatic initialization first requires all declared ranks to initialize; nonparticipating ranks may then remain idle during the P2P transfer. Bare self-transfer is unsupported; grouped matched self-copy is supported. The group overlap rules above also apply. P2P and collectives must use separate multi-process Groups. Buffers must be Device memory allocated by the calling process with [axclrtMalloc](memory_api.md#axclrtMalloc) on the communicator's device; the whole span must lie in one allocation. Finalize still requires every rank.

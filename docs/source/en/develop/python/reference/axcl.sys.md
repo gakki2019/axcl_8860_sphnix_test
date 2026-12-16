@@ -9,10 +9,10 @@
 - [axcl.sys.mem_alloc](#axcl.sys.mem_alloc): Allocate non-cached contiguous memory from a CMM partition. This API allocates a physically contiguous memory block for general use. The returned physical address must be released by
 - [axcl.sys.mem_alloc_cached](#axcl.sys.mem_alloc_cached): Allocate cached contiguous memory from a CMM partition. This API allocates a physically contiguous memory block and maps it as cached memory. Use cache maintenance APIs when sharing the buffer with hardware.
 - [axcl.sys.mem_free](#axcl.sys.mem_free): Free memory allocated by
-- [axcl.sys.mmap](#axcl.sys.mmap): Map physical memory to a non-cached user virtual address. The mapping is handled by /dev/axdev/ax_cmm. The input physical range can be CMM-managed memory or any valid DDR physical range that is not managed by CMM.
-- [axcl.sys.mmap_cache](#axcl.sys.mmap_cache): Map physical memory to a cached user virtual address. The mapping is handled by /dev/axdev/ax_cmm. The input physical range can be CMM-managed memory or any valid DDR physical range that is not managed by CMM.
-- [axcl.sys.mmap_fast](#axcl.sys.mmap_fast): Map physical memory to a non-cached user virtual address by the fast mapping path. For CMM-managed memory, the SDK maps the whole allocated block and reuses an existing mapping if it already exists. For unmanaged DDR memory, the SDK maps the specified physical range on each call.
-- [axcl.sys.mmap_cache_fast](#axcl.sys.mmap_cache_fast): Map physical memory to a cached user virtual address by the fast mapping path. For CMM-managed memory, the SDK maps the whole allocated block and reuses an existing mapping if it already exists. For unmanaged DDR memory, the SDK maps the specified physical range on each call.
+- [axcl.sys.mmap](#axcl.sys.mmap): Map device physical memory to a non-cached device-side user virtual address. The mapping is performed on the device by /dev/axdev/ax_cmm. The returned virtual address belongs to the device-side process address space and cannot be dereferenced on the Host. The input physical range can be CMM-managed memory or any valid DDR physical range that is not managed by CMM.
+- [axcl.sys.mmap_cache](#axcl.sys.mmap_cache): Map device physical memory to a cached device-side user virtual address. The mapping is performed on the device by /dev/axdev/ax_cmm. The returned virtual address belongs to the device-side process address space and cannot be dereferenced on the Host. The input physical range can be CMM-managed memory or any valid DDR physical range that is not managed by CMM.
+- [axcl.sys.mmap_fast](#axcl.sys.mmap_fast): Map device physical memory to a non-cached device-side user virtual address by the fast mapping path. The mapping is performed on the device, and the returned virtual address belongs to the device-side process address space and cannot be dereferenced on the Host. For CMM-managed memory, the SDK maps the whole allocated block and reuses an existing mapping if it already exists. For unmanaged DDR memory, the SDK maps the specified physical range on each call.
+- [axcl.sys.mmap_cache_fast](#axcl.sys.mmap_cache_fast): Map device physical memory to a cached device-side user virtual address by the fast mapping path. The mapping is performed on the device, and the returned virtual address belongs to the device-side process address space and cannot be dereferenced on the Host. For CMM-managed memory, the SDK maps the whole allocated block and reuses an existing mapping if it already exists. For unmanaged DDR memory, the SDK maps the specified physical range on each call.
 - [axcl.sys.munmap](#axcl.sys.munmap): Unmap a user virtual address returned by AX_SYS_Mmap APIs.
 - [axcl.sys.mflush_cache](#axcl.sys.mflush_cache): Flush CPU cache content to DDR memory and invalidate the cache lines. Call this API before hardware reads data that was most recently modified by CPU.
 - [axcl.sys.minvalidate_cache](#axcl.sys.minvalidate_cache): Invalidate CPU cache before CPU reads shared DDR memory.
@@ -39,8 +39,8 @@
 - [axcl.sys.sleep](#axcl.sys.sleep): Request the system to enter sleep mode.
 - [axcl.sys.wake_lock](#axcl.sys.wake_lock): Acquire a user-space WakeLock for a module.
 - [axcl.sys.wake_unlock](#axcl.sys.wake_unlock): Release a user-space WakeLock for a module.
-- [axcl.sys.register_event_cb](#axcl.sys.register_event_cb): Register a sleep/wakeup event callback for a module.
-- [axcl.sys.unregister_event_cb](#axcl.sys.unregister_event_cb): Unregister the sleep/wakeup event callback of a module.
+- [axcl.sys.register_event_cb](#axcl.sys.register_event_cb): Register a sleep/wakeup event callback for a module. This API is not supported on the Host.
+- [axcl.sys.unregister_event_cb](#axcl.sys.unregister_event_cb): Unregister the sleep/wakeup event callback of a module. This API is not supported on the Host.
 - [axcl.sys.sleep_time_stamp](#axcl.sys.sleep_time_stamp): Add a timestamp point in the user-space sleep/wakeup flow.
 
 <br>
@@ -266,7 +266,7 @@ ret = axcl.sys.mem_free(phyaddr, pviraddr)
 
 ### 2.6. axcl.sys.mmap
 
-Map physical memory to a non-cached user virtual address. The mapping is handled by /dev/axdev/ax_cmm. The input physical range can be CMM-managed memory or any valid DDR physical range that is not managed by CMM.
+Map device physical memory to a non-cached device-side user virtual address. The mapping is performed on the device by /dev/axdev/ax_cmm. The returned virtual address belongs to the device-side process address space and cannot be dereferenced on the Host. The input physical range can be CMM-managed memory or any valid DDR physical range that is not managed by CMM.
 
 #### 2.6.1. Function
 
@@ -291,7 +291,7 @@ AX_VOID * AX_SYS_Mmap(AX_U64 phyaddr, AX_U64 size);
 
 #### 2.6.3. Returns
 
-- `ret`: *int* — Valid virtual address if success; NULL if failure.
+- `ret`: *int* — Valid device-side user virtual address if success; NULL if failure. This address is not a Host virtual address and must not be dereferenced on the Host; pass it only to device-side APIs or fields that expect a device virtual address (such as `axcl.sys.munmap`, `axcl.sys.mflush_cache`, `axcl.sys.minvalidate_cache`, or `device_va` in `axcl.rt.mem_map_dev_addr`).
 
 #### 2.6.4. Note
 
@@ -309,7 +309,7 @@ ret = axcl.sys.mmap(phyaddr, size)
 
 ### 2.7. axcl.sys.mmap_cache
 
-Map physical memory to a cached user virtual address. The mapping is handled by /dev/axdev/ax_cmm. The input physical range can be CMM-managed memory or any valid DDR physical range that is not managed by CMM.
+Map device physical memory to a cached device-side user virtual address. The mapping is performed on the device by /dev/axdev/ax_cmm. The returned virtual address belongs to the device-side process address space and cannot be dereferenced on the Host. The input physical range can be CMM-managed memory or any valid DDR physical range that is not managed by CMM.
 
 #### 2.7.1. Function
 
@@ -334,7 +334,7 @@ AX_VOID * AX_SYS_MmapCache(AX_U64 phyaddr, AX_U64 size);
 
 #### 2.7.3. Returns
 
-- `ret`: *int* — Valid virtual address if success; NULL if failure.
+- `ret`: *int* — Valid device-side user virtual address if success; NULL if failure. This address is not a Host virtual address and must not be dereferenced on the Host; pass it only to device-side APIs or fields that expect a device virtual address (such as `axcl.sys.munmap`, `axcl.sys.mflush_cache`, `axcl.sys.minvalidate_cache`, or `device_va` in `axcl.rt.mem_map_dev_addr`).
 
 #### 2.7.4. Note
 
@@ -352,7 +352,7 @@ ret = axcl.sys.mmap_cache(phyaddr, size)
 
 ### 2.8. axcl.sys.mmap_fast
 
-Map physical memory to a non-cached user virtual address by the fast mapping path. For CMM-managed memory, the SDK maps the whole allocated block and reuses an existing mapping if it already exists. For unmanaged DDR memory, the SDK maps the specified physical range on each call.
+Map device physical memory to a non-cached device-side user virtual address by the fast mapping path. The mapping is performed on the device, and the returned virtual address belongs to the device-side process address space and cannot be dereferenced on the Host. For CMM-managed memory, the SDK maps the whole allocated block and reuses an existing mapping if it already exists. For unmanaged DDR memory, the SDK maps the specified physical range on each call.
 
 #### 2.8.1. Function
 
@@ -377,7 +377,7 @@ AX_VOID * AX_SYS_MmapFast(AX_U64 phyaddr, AX_U64 size);
 
 #### 2.8.3. Returns
 
-- `ret`: *int* — Valid virtual address if success; NULL if failure.
+- `ret`: *int* — Valid device-side user virtual address if success; NULL if failure. This address is not a Host virtual address and must not be dereferenced on the Host; pass it only to device-side APIs or fields that expect a device virtual address (such as `axcl.sys.munmap`, `axcl.sys.mflush_cache`, `axcl.sys.minvalidate_cache`, or `device_va` in `axcl.rt.mem_map_dev_addr`).
 
 #### 2.8.4. Note
 
@@ -395,7 +395,7 @@ ret = axcl.sys.mmap_fast(phyaddr, size)
 
 ### 2.9. axcl.sys.mmap_cache_fast
 
-Map physical memory to a cached user virtual address by the fast mapping path. For CMM-managed memory, the SDK maps the whole allocated block and reuses an existing mapping if it already exists. For unmanaged DDR memory, the SDK maps the specified physical range on each call.
+Map device physical memory to a cached device-side user virtual address by the fast mapping path. The mapping is performed on the device, and the returned virtual address belongs to the device-side process address space and cannot be dereferenced on the Host. For CMM-managed memory, the SDK maps the whole allocated block and reuses an existing mapping if it already exists. For unmanaged DDR memory, the SDK maps the specified physical range on each call.
 
 #### 2.9.1. Function
 
@@ -420,7 +420,7 @@ AX_VOID * AX_SYS_MmapCacheFast(AX_U64 phyaddr, AX_U64 size);
 
 #### 2.9.3. Returns
 
-- `ret`: *int* — Valid virtual address if success; NULL if failure.
+- `ret`: *int* — Valid device-side user virtual address if success; NULL if failure. This address is not a Host virtual address and must not be dereferenced on the Host; pass it only to device-side APIs or fields that expect a device virtual address (such as `axcl.sys.munmap`, `axcl.sys.mflush_cache`, `axcl.sys.minvalidate_cache`, or `device_va` in `axcl.rt.mem_map_dev_addr`).
 
 #### 2.9.4. Note
 
@@ -1543,7 +1543,7 @@ ret = axcl.sys.wake_unlock(mod_id)
 
 ### 2.36. axcl.sys.register_event_cb
 
-Register a sleep/wakeup event callback for a module.
+Register a sleep/wakeup event callback for a module. This API is not supported on the Host.
 
 #### 2.36.1. Function
 
@@ -1564,12 +1564,12 @@ AX_S32 AX_SYS_RegisterEventCb(const AX_MOD_ID_E ModId, NotifyEventCallback pFunc
 | Name | Type | Description |
 |---|---|---|
 | mod_id | int | Module ID. |
-| function | object | Callback function. It receives AX_NOTIFY_EVENT_SLEEP before sleep and AX_NOTIFY_EVENT_WAKEUP after wakeup. |
+| function | object | On platforms that support this API, the callback receives AX_NOTIFY_EVENT_SLEEP before sleep and AX_NOTIFY_EVENT_WAKEUP after wakeup. |
 | data | int &#124; None | User data passed to the callback. Use NULL if unused. |
 
 #### 2.36.3. Returns
 
-- `ret`: *int* — Success. Failure; returns a PWR error code.
+- `ret`: *int* — On the Host, returns `AXCL_DEF_NATIVE_ERR(AXCL_ERR_UNSUPPORT)`. Do not call this API on the Host.
 
 #### 2.36.4. Note
 
@@ -1587,7 +1587,7 @@ ret = axcl.sys.register_event_cb(mod_id, function, data)
 
 ### 2.37. axcl.sys.unregister_event_cb
 
-Unregister the sleep/wakeup event callback of a module.
+Unregister the sleep/wakeup event callback of a module. This API is not supported on the Host.
 
 #### 2.37.1. Function
 
@@ -1611,7 +1611,7 @@ AX_S32 AX_SYS_UnregisterEventCb(const AX_MOD_ID_E ModId);
 
 #### 2.37.3. Returns
 
-- `ret`: *int* — Success. Failure; returns a PWR error code.
+- `ret`: *int* — On the Host, returns `AXCL_DEF_NATIVE_ERR(AXCL_ERR_UNSUPPORT)`. Do not call this API on the Host.
 
 #### 2.37.4. Note
 

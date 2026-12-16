@@ -1,6 +1,6 @@
 # Installation Guide
 
-This section summarizes how to install, verify, and uninstall AXCL release packages. Select the guide that matches the host system and package format.
+This section summarizes how to install, verify, and uninstall AXCL release packages (supporting `.deb` and `.rpm` formats). Select the guide that matches your Host operating system.
 
 ```{toctree}
 :maxdepth: 1

@@ -10,10 +10,10 @@ For detailed background on minidump generation, Breakpad symbols concepts, manua
 
 Before analyzing a minidump, ensure you have prepared the following files:
 
-1. **Crash minidump file**: named `<process>_<pid>_<tid>_<YYYYmmdd_HHMMSS>.dmp`, for example `slave_worker_773_804_20261008_043713.dmp` for a device crash or `axcl_sample_run_2029764_2029764_20260712_102015.dmp` for a host crash.
-2. **Matching symbols archives from the same build**:
+1. **Crash minidump file**: named `<process>_<pid>_<tid>_<YYYYmmdd_HHMMSS>.dmp`, for example `slave_worker_773_804_20261008_043713.dmp` for a device crash or `axcl_sample_run_2029764_2029764_20260712_102015.dmp` for a host crash (`<process>` comes from Linux `/proc/self/comm`, which is capped at 15 characters, so `axcl_sample_runtime` is truncated to `axcl_sample_run`).
+2. **Matching symbols archives from the same build** (obtained from the matching SDK release package or build output directory):
    - **Host symbols archive (Required)**: `axcl-host-minidump-symbols.tar.gz` (provides the `minidump_stackwalk` tool and host symbols).
-   - **Device symbols archive (Required for device crashes)**: `axcl-device-pcie-minidump-symbols.tar.gz` or `axcl-device-minidump-symbols.tar.gz`.
+   - **Device symbols archive (Required for device crashes)**: `axcl-device-pcie-minidump-symbols.tar.gz` for PCIe accelerator card deployments, or `axcl-device-minidump-symbols.tar.gz` for other device builds.
    - `axcl-all-minidump-symbols.tar.gz` contains both host and device symbols and can be passed to both `-H` and `-D`.
 3. **Analysis machine**: Linux x86_64 or aarch64 with `bash` and `tar`.
 
@@ -41,7 +41,7 @@ analyze_minidump.sh [device|host] [options]
 
 ## 3. Usage Examples
 
-### 3.1 Analyzing a Device-Side Crash (e.g. slave_worker)
+### 3.1 Analyzing a Device-Side Crash (e.g. `slave_worker`)
 
 Analyzing a device-side crash requires providing both `-H` and `-D`:
 
@@ -52,7 +52,7 @@ Analyzing a device-side crash requires providing both `-H` and `-D`:
   --dmp slave_worker_773_804_20261008_043713.dmp
 ```
 
-### 3.2 Analyzing a Host-Side Crash (e.g. axcl_sample_runtime)
+### 3.2 Analyzing a Host-Side Crash (e.g. `axcl_sample_runtime`)
 
 Analyzing a host-side crash only requires the host symbols package:
 
@@ -99,17 +99,16 @@ If `minidump_stackwalk` fails, both files still hold its error output, and the s
 --------------------------------------------------------------------------------
   Call Stack (Crashed Thread):
 --------------------------------------------------------------------------------
-   0  libax_engine.so!engine_force_crash [api_impl_get_io_info.c : 20 + 0x0]
-   1  libax_engine.so!AX_ENGINE_GetIOInfo [api_impl_get_io_info.c : 34 + 0x4]
-   2  slave_worker!axcl::worker::RuntimeEngineHandler::handle_GetInfo(...) [engine.cpp : 266 + 0x0]
-   3  slave_worker!axcl::worker::HandlerBase<...>::handle(...) [invoke.h : 74 + 0xc]
-   4  slave_worker!axcl::worker::Stream::handle_biz_api(...) [stream.cpp : 326 + 0x8]
-   5  slave_worker!axcl::worker::Stream::consumer_func() [stream.cpp : 415 + 0x14]
-   6  slave_worker!axcl::threadx::entry(axcl::event*) [std_function.h : 591 + 0x4]
-   7  libstdc++.so.6 + 0xde2f8
+   0  libax_engine.so!AX_ENGINE_GetIOInfo [ax_engine_api.c : 34 + 0x4]
+   1  slave_worker!axcl::worker::RuntimeEngineHandler::handle_GetInfo(...) [engine.cpp : 266 + 0x0]
+   2  slave_worker!axcl::worker::HandlerBase<...>::handle(...) [invoke.h : 74 + 0xc]
+   3  slave_worker!axcl::worker::Stream::handle_biz_api(...) [stream.cpp : 326 + 0x8]
+   4  slave_worker!axcl::worker::Stream::consumer_func() [stream.cpp : 415 + 0x14]
+   5  slave_worker!axcl::threadx::entry(axcl::event*) [std_function.h : 591 + 0x4]
+   6  libstdc++.so.6 + 0xde2f8
 ================================================================================
 Report saved to: /path/to/slave_worker_773_804_20261008_043713_stackwalk.txt
 Latest copy:  /path/to/stackwalk.txt
 ```
 
-A frame in the form `function_name [source_file.cpp : line]` points to the source line to investigate. If frames show only `module + offset`, check that the symbols come from the same build; see [How to analyze minidumps?](../../faq/minidump_analysis.md).
+Frames showing `function + source file + line` (such as `libax_engine.so!AX_ENGINE_GetIOInfo [ax_engine_api.c : 34]`) identify where the crash occurred: if the crash is in your own application module, inspect that source line directly; if it occurs inside AXCL internal modules such as `slave_worker` or `libax_*.so`, send the full `*_stackwalk.txt` report together with the original `.dmp` file to technical support. If frames show only `module + offset`, confirm that the symbols archive comes from the same build; see [How to analyze minidumps?](../../faq/minidump_analysis.md).

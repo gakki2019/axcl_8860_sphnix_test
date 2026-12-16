@@ -1980,6 +1980,16 @@ def python_doc_text(text: str) -> str:
 def parse_python_function(function: object, public_name: str, group: str, issues: list[dict]) -> FunctionDoc:
     signature = inspect.signature(function)
     doc = inspect.getdoc(function) or ""
+    # Extract block directives before field parsing so notes cannot become part
+    # of the preceding parameter or return description.
+    note_blocks = []
+
+    def extract_note(match: re.Match) -> str:
+        body = python_doc_text(textwrap.dedent(match.group(1)))
+        note_blocks.append(f":::{{note}}\n{body}\n:::")
+        return "\n"
+
+    doc = re.sub(r"^\.\. note::[ \t]*\n((?:[ \t]+[^\n]*(?:\n|$)|\n)*)", extract_note, doc, flags=re.M)
     source = Path(inspect.getsourcefile(function)).relative_to(REPO_ROOT).as_posix()
     line = inspect.getsourcelines(function)[1]
     brief = python_doc_text(doc.split(".. table::", 1)[0])
@@ -2031,7 +2041,7 @@ def parse_python_function(function: object, public_name: str, group: str, issues
         if "Pointer to" in text or "Must not be NULL" in text:
             issues.append({"symbol": public_name, "issue": "review-c-pointer-wording", "text": text})
     return_type = inspect.formatannotation(signature.return_annotation) if signature.return_annotation is not inspect.Signature.empty else "Unannotated"
-    notes = [f"Return type: `{return_type}`."]
+    notes = [f"Return type: `{return_type}`.", *note_blocks]
     return FunctionDoc(
         symbol=public_name, group_id=group, group_title=group, file=source, line=line,
         brief=brief, details="", signature=f"{public_name}{signature}", params=params,

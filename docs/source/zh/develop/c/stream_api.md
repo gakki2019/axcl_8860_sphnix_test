@@ -81,6 +81,7 @@ AXCL_EXPORT axclError axclrtDestroyStream(axclrtStream stream);
 - 本函数在销毁 Stream 前，会阻塞等待此前提交到该 Stream 的任务全部完成。
 - 如果该 Stream 持有尚未返回的异步任务错误（参见 [axclrtSynchronizeStream](#axclrtSynchronizeStream)），本函数返回该错误，且不销毁 Stream。错误返回后即被清除，再次调用本函数即可销毁该 Stream。
 - 如果设备已离线，本函数不等待即释放 Stream，因为其未完成的任务已被中止。
+- 设备端销毁 Stream 失败时，本函数返回设备端错误码。
 
 #### 2.2.5. 参考
 
@@ -117,6 +118,7 @@ AXCL_EXPORT axclError axclrtDestroyStreamForce(axclrtStream stream);
 
 - 与 [axclrtDestroyStream](#axclrtDestroyStream) 不同，本函数不会等待已提交的任务完成。
 - 尚未完成的任务可能被丢弃，本函数也不会返回已保存的异步任务错误。
+- 设备端销毁 Stream 失败时，本函数返回设备端错误码。
 
 #### 2.3.5. 参考
 

@@ -325,14 +325,14 @@ An Event is a Device-level synchronization object used to mark an execution poin
 
 An Event belongs to its Device, not to a Context or Stream. One task can wait for one Event, and multiple tasks can wait for the same Event.
 
-The relationship where one task waits for one event is shown below:
+The relationship where one task waits for one Event is shown below:
 
 ```{image} ../../asserts/event_one_wait.svg
 :alt: One task waits for one Event
 :align: center
 ```
 
-The relationship where multiple tasks wait for the same event is shown below:
+The relationship where multiple tasks wait for the same Event is shown below:
 
 ```{image} ../../asserts/event_multi_wait.svg
 :alt: Multiple tasks wait for the same Event
@@ -343,7 +343,7 @@ The relationship where multiple tasks wait for the same event is shown below:
 
 | Operation | Description |
 |---|---|
-| [axclrtCreateEvent](../c/event_api.md#axclrtCreateEvent) | Create a timing-enabled Event on the Device of the calling thread's current Context. [axclrtCreateEventWithFlags](../c/event_api.md#axclrtCreateEventWithFlags) selects the timing flag |
+| [axclrtCreateEvent](../c/event_api.md#axclrtCreateEvent) | Create a timing-enabled Event on the Device of the calling thread's current Context. [axclrtCreateEventWithFlags](../c/event_api.md#axclrtCreateEventWithFlags) supports flags for default timing ([AXCL_EVENT_DEFAULT](../c/reference/macro.md#AXCL_EVENT_DEFAULT)), disabling timing ([AXCL_EVENT_DISABLE_TIMING](../c/reference/macro.md#AXCL_EVENT_DISABLE_TIMING)), or cross-process sharing ([AXCL_EVENT_IPC](../c/reference/macro.md#AXCL_EVENT_IPC)) |
 | [axclrtDestroyEvent](../c/event_api.md#axclrtDestroyEvent) | Destroy an Event. It does not wait: record and wait points already submitted complete as usual |
 
 ```{important}
@@ -359,7 +359,7 @@ Event synchronization uses three operations: record, wait, and synchronize. Each
 | Operation | Semantics | Does Host wait for Event completion? |
 |---|---|---|
 | [axclrtRecordEvent](../c/event_api.md#axclrtRecordEvent) | Insert a record point into the specified Stream. It captures the tasks submitted to the Stream before it, and the Event becomes signaled when the Stream reaches it. Recording again replaces the latest record | No. A successful return means the record point was submitted |
-| [axclrtStreamWaitEvent](../c/event_api.md#axclrtStreamWaitEvent) | Insert a wait point into the specified Stream. When the Stream reaches it, the Stream waits until the Event's latest record at submission time is signaled, then continues with subsequent tasks. No wait point is inserted if the Event has never been recorded, its latest record has already completed, or that record is on the same Stream | No. A successful return means the wait point was submitted |
+| [axclrtStreamWaitEvent](../c/event_api.md#axclrtStreamWaitEvent) | Insert a wait point into the specified Stream. When the Stream reaches it, the Stream waits until the Event's latest record at submission time is signaled, then continues with subsequent tasks. No wait point is inserted if the Event has never been recorded or its latest record has already completed; if the latest record has not completed yet, a wait point is inserted even if that record is on the same Stream | No. A successful return means the wait point was submitted |
 | [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) | The calling Host thread waits until the Event's latest record is signaled. It returns immediately if the Event has never been recorded | Yes |
 
 The following example shows synchronization control where `stream2` waits for model inference in `stream1` to complete before performing memory copy:
@@ -406,7 +406,7 @@ axclFinalize();
 Event can be used to measure the time difference between two execution points:
 
 - Events created by [axclrtCreateEvent](../c/event_api.md#axclrtCreateEvent), or by [axclrtCreateEventWithFlags](../c/event_api.md#axclrtCreateEventWithFlags) with [AXCL_EVENT_DEFAULT](../c/reference/macro.md#AXCL_EVENT_DEFAULT), support timing by default.
-- Events created with [AXCL_EVENT_DISABLE_TIMING](../c/reference/macro.md#AXCL_EVENT_DISABLE_TIMING) do not collect timestamps and cannot be used with [axclrtEventElapsedTime](../c/event_api.md#axclrtEventElapsedTime).
+- Events created with [AXCL_EVENT_DISABLE_TIMING](../c/reference/macro.md#AXCL_EVENT_DISABLE_TIMING) or [AXCL_EVENT_IPC](../c/reference/macro.md#AXCL_EVENT_IPC) do not collect timestamps and cannot be used with [axclrtEventElapsedTime](../c/event_api.md#axclrtEventElapsedTime).
 - [axclrtEventElapsedTime](../c/event_api.md#axclrtEventElapsedTime) requires both Events to have timing enabled and to belong to the same Device. Their latest records must have completed; they may be on different Streams of that Device.
 - [axclrtEventElapsedTime](../c/event_api.md#axclrtEventElapsedTime) does not wait. If either latest record has not completed, it fails; synchronize the Events first, as in the example below. It also fails if either Event has never been recorded.
 - The timestamp is taken on the Device when the Stream executes the record point, not when the Host calls [axclrtRecordEvent](../c/event_api.md#axclrtRecordEvent). The result is the end timestamp minus the start timestamp, in milliseconds.
@@ -434,6 +434,7 @@ axclrtDestroyEvent(start);
 
 - Event is a Device-level object and does not belong to a Context or Stream.
 - Streams in different Contexts on the same Device can establish synchronization through Event.
+- Events created with [AXCL_EVENT_IPC](../c/reference/macro.md#AXCL_EVENT_IPC) can be shared across different Host processes on the same Device through [axclrtIpcGetEventHandle](../c/event_api.md#axclrtIpcGetEventHandle) and [axclrtIpcOpenEventHandle](../c/event_api.md#axclrtIpcOpenEventHandle); each import counts toward the importing process's Event limit and must be destroyed independently with [axclrtDestroyEvent](../c/event_api.md#axclrtDestroyEvent).
 - Different Devices cannot establish synchronization through Event.
 - Event record and wait points are asynchronous tasks in the Stream FIFO. A successful API return does not mean the Event has been signaled.
 - [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) blocks the calling Host thread until the Event is signaled; [axclrtEventQuery](../c/event_api.md#axclrtEventQuery) checks the status without blocking.

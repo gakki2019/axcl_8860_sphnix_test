@@ -3,7 +3,7 @@ AXCL SDK Documentation
 
 .. toctree::
 	:maxdepth: 2
-	:caption: Documentation
+	:caption: Contents
 
 	basic/index
 	develop/index

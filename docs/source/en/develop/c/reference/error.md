@@ -10,8 +10,12 @@
 | <a id="AXCL_ERR_CCL_INVALID_COMM"></a>AXCL_ERR_CCL_INVALID_COMM | 0x80305B21 | -2144314591 | 0x80315B21 | -2144249055 | The communicator handle is invalid or uninitialized. |
 | <a id="AXCL_ERR_CCL_INVALID_RANK"></a>AXCL_ERR_CCL_INVALID_RANK | 0x80305B22 | -2144314590 | 0x80315B22 | -2144249054 | The rank argument is out of range. |
 | <a id="AXCL_ERR_CCL_INVALID_STATE"></a>AXCL_ERR_CCL_INVALID_STATE | 0x80305B24 | -2144314588 | 0x80315B24 | -2144249052 | The CCL object is not in a state that permits this operation. |
+| <a id="AXCL_ERR_CCL_NOT_READY"></a>AXCL_ERR_CCL_NOT_READY | 0x80305B26 | -2144314586 | 0x80315B26 | -2144249050 | The communicator has not published its first health sample. Retry the query. |
 | <a id="AXCL_ERR_CCL_NO_MEMORY"></a>AXCL_ERR_CCL_NO_MEMORY | 0x80305B07 | -2144314617 | 0x80315B07 | -2144249081 | Memory allocation failed. |
 | <a id="AXCL_ERR_CCL_NULL_POINTER"></a>AXCL_ERR_CCL_NULL_POINTER | 0x80305B02 | -2144314622 | 0x80315B02 | -2144249086 | A null pointer was passed. |
+| <a id="AXCL_ERR_CCL_QUEUE_FULL"></a>AXCL_ERR_CCL_QUEUE_FULL | 0x80305B25 | -2144314587 | 0x80315B25 | -2144249051 | The local CCL submission queue is full. The operation was not accepted. |
+| <a id="AXCL_ERR_CCL_RESOURCES_HELD"></a>AXCL_ERR_CCL_RESOURCES_HELD | 0x80305B28 | -2144314584 | 0x80315B28 | -2144249048 | Failed communicator resources are still held. Cleanup may be retried. |
+| <a id="AXCL_ERR_CCL_STATUS_STALE"></a>AXCL_ERR_CCL_STATUS_STALE | 0x80305B27 | -2144314585 | 0x80315B27 | -2144249049 | A health sample is overdue or its refresh failed. Retry the query. |
 | <a id="AXCL_ERR_CCL_TIMEOUT"></a>AXCL_ERR_CCL_TIMEOUT | 0x80305B05 | -2144314619 | 0x80315B05 | -2144249083 | The operation timed out. |
 | <a id="AXCL_ERR_CCL_UNSUPPORT"></a>AXCL_ERR_CCL_UNSUPPORT | 0x80305B04 | -2144314620 | 0x80315B04 | -2144249084 | The requested operation is not supported. |
 
@@ -40,6 +44,23 @@
 | <a id="AXCL_ERR_COMM_STALE_PACKET"></a>AXCL_ERR_COMM_STALE_PACKET | 0x80305027 | -2144317401 | 0x80315027 | -2144251865 | A stale packet was detected. |
 | <a id="AXCL_ERR_COMM_TIMEOUT"></a>AXCL_ERR_COMM_TIMEOUT | 0x80305005 | -2144317435 | 0x80315005 | -2144251899 | The operation timed out. |
 | <a id="AXCL_ERR_COMM_UNSUPPORT"></a>AXCL_ERR_COMM_UNSUPPORT | 0x80305004 | -2144317436 | 0x80315004 | -2144251900 | The requested operation is not supported. |
+
+<br>
+
+## CPU
+
+| Symbol | Host Hex | Host Int32 | Device Hex | Device Int32 | Description |
+|---|---|---|---|---|---|
+| <a id="AXCL_ERR_CPU_KERNEL_BUSY"></a>AXCL_ERR_CPU_KERNEL_BUSY | 0x80305C06 | -2144314362 | 0x80315C06 | -2144248826 | The last reference to a CPU kernel module cannot be released while the Device still holds launches that have not finished. |
+| <a id="AXCL_ERR_CPU_KERNEL_DECODE"></a>AXCL_ERR_CPU_KERNEL_DECODE | 0x80305C09 | -2144314359 | 0x80315C09 | -2144248823 | A CPU kernel response could not be decoded. |
+| <a id="AXCL_ERR_CPU_KERNEL_ENCODE"></a>AXCL_ERR_CPU_KERNEL_ENCODE | 0x80305C08 | -2144314360 | 0x80315C08 | -2144248824 | A CPU kernel request could not be encoded. |
+| <a id="AXCL_ERR_CPU_KERNEL_EXECUTE"></a>AXCL_ERR_CPU_KERNEL_EXECUTE | 0x80305C22 | -2144314334 | 0x80315C22 | -2144248798 | The kernel returned a nonzero value. Its original return value is written to the Device log. |
+| <a id="AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM"></a>AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM | 0x80305C03 | -2144314365 | 0x80315C03 | -2144248829 | An invalid CPU kernel parameter was passed: a bad handle, a count or size over its limit, a device memory handle that does not belong to the current Device, a NULL stream, or a library path outside the upload directory. |
+| <a id="AXCL_ERR_CPU_KERNEL_INVALID_MODULE"></a>AXCL_ERR_CPU_KERNEL_INVALID_MODULE | 0x80305C21 | -2144314335 | 0x80315C21 | -2144248799 | The library cannot be used as a CPU kernel module: it could not be opened, it does not export the entry symbol, its ABI major version differs, or its kernel list is invalid. The Device log states which. |
+| <a id="AXCL_ERR_CPU_KERNEL_NOT_FOUND"></a>AXCL_ERR_CPU_KERNEL_NOT_FOUND | 0x80305C20 | -2144314336 | 0x80315C20 | -2144248800 | The library file or the kernel name does not exist, or the module a launch names is not loaded on the Device. |
+| <a id="AXCL_ERR_CPU_KERNEL_NO_MEMORY"></a>AXCL_ERR_CPU_KERNEL_NO_MEMORY | 0x80305C07 | -2144314361 | 0x80315C07 | -2144248825 | Not enough memory to carry out a CPU kernel operation. |
+| <a id="AXCL_ERR_CPU_KERNEL_NULL_POINTER"></a>AXCL_ERR_CPU_KERNEL_NULL_POINTER | 0x80305C02 | -2144314366 | 0x80315C02 | -2144248830 | A null pointer was passed to a CPU kernel API. |
+| <a id="AXCL_ERR_CPU_KERNEL_UNEXPECT_RESPONSE"></a>AXCL_ERR_CPU_KERNEL_UNEXPECT_RESPONSE | 0x80305C0A | -2144314358 | 0x80315C0A | -2144248822 | An unexpected CPU kernel response was received. |
 
 <br>
 
@@ -165,6 +186,32 @@
 
 <br>
 
+## SHMEM
+
+| Symbol | Host Hex | Host Int32 | Device Hex | Device Int32 | Description |
+|---|---|---|---|---|---|
+| <a id="AXCL_ERR_SHMEM_BUSY"></a>AXCL_ERR_SHMEM_BUSY | 0x80305D06 | -2144314106 | 0x80315D06 | -2144248570 | A SHMEM resource is busy. |
+| <a id="AXCL_ERR_SHMEM_FAIL"></a>AXCL_ERR_SHMEM_FAIL | 0x80305D20 | -2144314080 | 0x80315D20 | -2144248544 | A generic failure occurred in the SHMEM module. |
+| <a id="AXCL_ERR_SHMEM_ILLEGAL_PARAM"></a>AXCL_ERR_SHMEM_ILLEGAL_PARAM | 0x80305D03 | -2144314109 | 0x80315D03 | -2144248573 | An invalid parameter was passed. |
+| <a id="AXCL_ERR_SHMEM_INTERNAL"></a>AXCL_ERR_SHMEM_INTERNAL | 0x80305D2C | -2144314068 | 0x80315D2C | -2144248532 | An internal SHMEM error occurred. |
+| <a id="AXCL_ERR_SHMEM_INVALID_HANDLE"></a>AXCL_ERR_SHMEM_INVALID_HANDLE | 0x80305D21 | -2144314079 | 0x80315D21 | -2144248543 | The shmem handle is invalid or uninitialized. |
+| <a id="AXCL_ERR_SHMEM_INVALID_PE"></a>AXCL_ERR_SHMEM_INVALID_PE | 0x80305D22 | -2144314078 | 0x80315D22 | -2144248542 | The PE argument is out of range. |
+| <a id="AXCL_ERR_SHMEM_INVALID_STATE"></a>AXCL_ERR_SHMEM_INVALID_STATE | 0x80305D23 | -2144314077 | 0x80315D23 | -2144248541 | The domain is not in a state that permits this operation (failed or quarantined). |
+| <a id="AXCL_ERR_SHMEM_NOT_SYMMETRIC"></a>AXCL_ERR_SHMEM_NOT_SYMMETRIC | 0x80305D24 | -2144314076 | 0x80315D24 | -2144248540 | The pointer does not belong to any symmetric allocation. |
+| <a id="AXCL_ERR_SHMEM_NO_MEMORY"></a>AXCL_ERR_SHMEM_NO_MEMORY | 0x80305D07 | -2144314105 | 0x80315D07 | -2144248569 | Memory or signal slot allocation failed. |
+| <a id="AXCL_ERR_SHMEM_NULL_POINTER"></a>AXCL_ERR_SHMEM_NULL_POINTER | 0x80305D02 | -2144314110 | 0x80315D02 | -2144248574 | A null pointer was passed. |
+| <a id="AXCL_ERR_SHMEM_OUT_OF_BOUNDS"></a>AXCL_ERR_SHMEM_OUT_OF_BOUNDS | 0x80305D25 | -2144314075 | 0x80315D25 | -2144248539 | The range exceeds the allocation bounds or the NeuLink address space. |
+| <a id="AXCL_ERR_SHMEM_PEER_DEAD"></a>AXCL_ERR_SHMEM_PEER_DEAD | 0x80305D2B | -2144314069 | 0x80315D2B | -2144248533 | The target PE process is dead or quarantined. |
+| <a id="AXCL_ERR_SHMEM_PEER_UNREACHABLE"></a>AXCL_ERR_SHMEM_PEER_UNREACHABLE | 0x80305D29 | -2144314071 | 0x80315D29 | -2144248535 | The target PE is not reachable in the current topology. |
+| <a id="AXCL_ERR_SHMEM_SIGNAL_EXHAUSTED"></a>AXCL_ERR_SHMEM_SIGNAL_EXHAUSTED | 0x80305D28 | -2144314072 | 0x80315D28 | -2144248536 | The symmetric signal heap is exhausted. |
+| <a id="AXCL_ERR_SHMEM_SYMMETRY_MISMATCH"></a>AXCL_ERR_SHMEM_SYMMETRY_MISMATCH | 0x80305D26 | -2144314074 | 0x80315D26 | -2144248538 | PEs disagree on the collective symmetric allocation sequence. |
+| <a id="AXCL_ERR_SHMEM_TIMEOUT"></a>AXCL_ERR_SHMEM_TIMEOUT | 0x80305D05 | -2144314107 | 0x80315D05 | -2144248571 | The operation timed out. |
+| <a id="AXCL_ERR_SHMEM_UNSUPPORT"></a>AXCL_ERR_SHMEM_UNSUPPORT | 0x80305D04 | -2144314108 | 0x80315D04 | -2144248572 | The requested operation is not supported. |
+| <a id="AXCL_ERR_SHMEM_UNSUPPORTED_ROUTE"></a>AXCL_ERR_SHMEM_UNSUPPORTED_ROUTE | 0x80305D2A | -2144314070 | 0x80315D2A | -2144248534 | No C2C route (direct or multi-hop) exists for the target PE. |
+| <a id="AXCL_ERR_SHMEM_WINDOW_EXHAUSTED"></a>AXCL_ERR_SHMEM_WINDOW_EXHAUSTED | 0x80305D27 | -2144314073 | 0x80315D27 | -2144248537 | No suitable C2C window is available or the installed mappings could not be verified. |
+
+<br>
+
 ## USRWORK
 
 | Symbol | Host Hex | Host Int32 | Device Hex | Device Int32 | Description |
@@ -221,6 +268,7 @@
 | <a id="AXCL_ERR_WORKER_NULL_POINTER"></a>AXCL_ERR_WORKER_NULL_POINTER | 0x80305602 | -2144315902 | 0x80315602 | -2144250366 | A null pointer was passed. |
 | <a id="AXCL_ERR_WORKER_RECV_ERROR"></a>AXCL_ERR_WORKER_RECV_ERROR | 0x80305681 | -2144315775 | 0x80315681 | -2144250239 | Consecutive receive errors occurred. |
 | <a id="AXCL_ERR_WORKER_SDK_API"></a>AXCL_ERR_WORKER_SDK_API | 0x80305682 | -2144315774 | 0x80315682 | -2144250238 | An AX SDK API call failed. |
+| <a id="AXCL_ERR_WORKER_SDK_INVALID_RESULT"></a>AXCL_ERR_WORKER_SDK_INVALID_RESULT | 0x80305683 | -2144315773 | 0x80315683 | -2144250237 | The AX SDK API succeeded but returned an invalid result. |
 | <a id="AXCL_ERR_WORKER_STREAM_CREATE"></a>AXCL_ERR_WORKER_STREAM_CREATE | 0x80305640 | -2144315840 | 0x80315640 | -2144250304 | Stream creation failed. |
 | <a id="AXCL_ERR_WORKER_STREAM_DESTROYED"></a>AXCL_ERR_WORKER_STREAM_DESTROYED | 0x80305646 | -2144315834 | 0x80315646 | -2144250298 | The stream was destroyed while waiting. |
 | <a id="AXCL_ERR_WORKER_STREAM_DESTROY_DEFAULT"></a>AXCL_ERR_WORKER_STREAM_DESTROY_DEFAULT | 0x80305644 | -2144315836 | 0x80315644 | -2144250300 | The default stream cannot be destroyed. |
@@ -233,3 +281,4 @@
 | <a id="AXCL_ERR_WORKER_TIMEOUT"></a>AXCL_ERR_WORKER_TIMEOUT | 0x80305605 | -2144315899 | 0x80315605 | -2144250363 | The operation timed out. |
 | <a id="AXCL_ERR_WORKER_UNKNOWN_API"></a>AXCL_ERR_WORKER_UNKNOWN_API | 0x80305662 | -2144315806 | 0x80315662 | -2144250270 | The API ID is unknown. |
 | <a id="AXCL_ERR_WORKER_UNKNOWN_MODULE"></a>AXCL_ERR_WORKER_UNKNOWN_MODULE | 0x80305661 | -2144315807 | 0x80315661 | -2144250271 | The module ID is unknown. |
+| <a id="AXCL_ERR_WORKER_UNSUPPORT"></a>AXCL_ERR_WORKER_UNSUPPORT | 0x80305604 | -2144315900 | 0x80315604 | -2144250364 | The requested operation is not supported. |

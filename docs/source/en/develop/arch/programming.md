@@ -46,7 +46,7 @@ axclrtMemcpy(devPtr, hostPtr, size, AXCL_MEMCPY_HOST_TO_DEVICE);
 ```
 
 ```{note}
-native SDK APIs, such as `AX_XXX_YYYY` APIs, are forwarded from the Host to the Device by AXCL. For the Host caller they are synchronous: the call returns after the Device has run the native SDK API and returned its result. The call runs on the default Stream of the calling thread's current Context, so the thread must have a current Context. This describes only the Host call; it says nothing about whether the native SDK API itself works synchronously or asynchronously on the Device.
+NATIVE SDK APIs, such as `AX_XXX_YYYY` APIs, are forwarded from the Host to the Device by AXCL. For the Host caller they are synchronous: the call returns after the Device has run the NATIVE SDK API and returned its result. The call runs on the default Stream of the calling thread's current Context, so the thread must have a current Context. This describes only the Host call; it says nothing about whether the NATIVE SDK API itself works synchronously or asynchronously on the Device.
 ```
 
 ## 3. Asynchronous execution: submit first, wait later
@@ -65,7 +65,7 @@ As shown in the figure above, asynchronous execution can be understood from four
 1. The Host submits `1 H2D copy`, `2 inference`, and `3 D2H copy` in order. These asynchronous APIs return after the tasks are submitted to the Stream, without waiting for Device-side execution to complete;
 2. Tasks in the same Stream keep their submission order after entering the FIFO, and the Device executes the corresponding tasks in FIFO order;
 3. `4 Sync node` represents the Host-side synchronization wait point. Here the Host calls [axclrtSynchronizeStream](../c/stream_api.md#axclrtSynchronizeStream) to wait for preceding tasks `1/2/3` in the Stream to complete;
-4. After the wait returns successfully, the output of the asynchronous D2H copy can be safely used by the Host, and the Host can continue to submit or execute `5 subsequent task`.
+4. After the wait returns successfully, the output of the asynchronous D2H copy can be safely used by the Host, and the Host can continue to submit or execute `5 Later task`.
 
 The following table lists Host return semantics for common asynchronous submission APIs and the matching synchronization wait API:
 
@@ -111,7 +111,7 @@ A Stream is a logical task queue under a Context:
 
 As shown in the figure above, Stream execution order can be understood as follows:
 
-1. Tasks in `stream0` are executed in the order `H2D copy -> inference task -> D2H copy`;
+1. Tasks in `stream0` are executed in the order `H2D copy -> Compute task -> D2H copy`;
 2. Tasks in `stream1` are executed in the order `task A -> task B`;
 3. There is no ordering guarantee between `stream0` and `stream1` by default. Do not infer the actual execution order of tasks on two Streams from the Host-side submission order;
 4. If a task in `stream1` depends on the result from `stream0`, use synchronization mechanisms such as Event to explicitly establish the dependency.
@@ -130,7 +130,7 @@ Event is a Device-side synchronization object used to mark a waitable synchroniz
 ### 5.1. One Stream waits for an Event in another Stream
 
 ```{image} ../../asserts/event_one_wait.svg
-:alt: One task waits for one event diagram
+:alt: One Stream waits for an Event in another Stream diagram
 :align: center
 ```
 
@@ -146,7 +146,7 @@ As shown in the figure above, the process where one Stream waits for an Event in
 ### 5.2. Multiple Streams wait for the same Event
 
 ```{image} ../../asserts/event_multi_wait.svg
-:alt: Multiple tasks wait for the same event diagram
+:alt: Multiple Streams wait for the same Event diagram
 :align: center
 ```
 
@@ -168,7 +168,7 @@ The Host return semantics of Event-related APIs are as follows:
 | [axclrtCreateEvent](../c/event_api.md#axclrtCreateEvent) / [axclrtCreateEventWithFlags](../c/event_api.md#axclrtCreateEventWithFlags) | Create an Event object | Returns after the Event object is created. At this time, the Event has not been recorded into any Stream and does not indicate that any task has completed |
 | [axclrtRecordEvent](../c/event_api.md#axclrtRecordEvent) | Record an Event in the specified Stream | Returns after the Event record node is submitted to the Stream; it does not indicate that the Event has been set |
 | [axclrtStreamWaitEvent](../c/event_api.md#axclrtStreamWaitEvent) | Wait for an Event in the specified Stream | Returns after the Event wait node is submitted to the Stream, and does not block the Host waiting for the Event to be set; the actual wait happens in the execution sequence of the target Stream. The wait refers to the Event's latest record at submission time, so record the Event before submitting the wait |
-| [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) | Host waits for an Event to be set | Blocks the Host calling thread until the Event's latest record has completed or an error is returned; returns immediately if the Event has never been recorded. [axclrtSynchronizeEventWithTimeout](../c/event_api.md#axclrtSynchronizeEventWithTimeout) also returns on timeout |
+| [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) | Host waits for an Event to be set | Blocks the Host calling thread until the Event's latest record has completed or an error is returned; returns immediately if the Event has never been recorded. [axclrtSynchronizeEventWithTimeout](../c/event_api.md#axclrtSynchronizeEventWithTimeout) also fails on timeout |
 | [axclrtDestroyEvent](../c/event_api.md#axclrtDestroyEvent) | Destroy an Event object | Returns without waiting. Record and wait points already submitted still complete as usual. Do not use the handle afterwards |
 
 ## 6. Synchronize: wait for tasks to complete
@@ -177,7 +177,7 @@ Synchronize APIs are used on the Host side to wait for tasks or execution points
 
 | Wait target | API | Typical scenario |
 |---|---|---|
-| Wait for preceding tasks in a Stream to complete | [axclrtSynchronizeStream](../c/stream_api.md#axclrtSynchronizeStream) | Wait for output after a Single-Stream asynchronous flow |
+| Wait for preceding tasks in a Stream to complete | [axclrtSynchronizeStream](../c/stream_api.md#axclrtSynchronizeStream) | Wait for output after a single-Stream asynchronous flow |
 | Wait for an Event to be set | [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) | Host waits for an execution point in a Stream |
 | Wait for all Streams of the current Device in the process to complete | [axclrtSynchronizeDevice](../c/device_api.md#axclrtSynchronizeDevice) | Overall synchronization or shutdown in simple programs |
 | Non-blocking query of Stream status | [axclrtStreamQuery](../c/stream_api.md#axclrtStreamQuery) | Poll whether a Stream has completed; it does not replace synchronization wait |
@@ -217,7 +217,7 @@ This approach is suitable for getting started, debugging, and simple serial task
 
 ### 7.2. Single-Stream asynchronous flow
 
-A Single-Stream asynchronous flow puts H2D, inference, and D2H into the same Stream, using Stream ordering to guarantee dependencies:
+A single-Stream asynchronous flow puts H2D, inference, and D2H into the same Stream, using Stream ordering to guarantee dependencies:
 
 ```text
 axclrtCreateStream
@@ -244,7 +244,7 @@ As shown in the figure above, cross-Stream dependencies can be understood as fol
 
 1. The Host submits `task A` to `s0`, and calls [axclrtRecordEvent](../c/event_api.md#axclrtRecordEvent) to record Event `e` after `task A`; the Host submits `independent task` to `s1`, and calls [axclrtStreamWaitEvent](../c/event_api.md#axclrtStreamWaitEvent) to insert a wait node;
 2. [axclrtStreamWaitEvent](../c/event_api.md#axclrtStreamWaitEvent) only inserts a wait node into `s1`; it does not block the Host waiting for the Event to be set, so the Host can continue submitting the following `task B` to `s1`;
-3. During Device execution, when `s1` reaches `WaitEvent(e)`, it waits for `RecordEvent(e)` in `s0` to be set;
+3. During Device execution, when `s1` reaches the wait node (`axclrtStreamWaitEvent(s1, e)`), it waits for the record point (`axclrtRecordEvent(e, s0)`) in `s0` to be set;
 4. After Event `e` is set, `s1` continues to execute `task B`. Therefore, Event establishes the cross-Stream ordering relationship `task A -> task B`.
 
 ## 8. Related documents

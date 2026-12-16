@@ -72,7 +72,7 @@
 
   <rect x="1105" y="78" width="460" height="215" rx="18" class="cardHost"/>
   <text x="1145" y="138" class="titleSmall">FFmpeg</text>
-  <text x="1145" y="190" class="subtitle">编解码和图像变化硬化</text>
+  <text x="1145" y="190" class="subtitle">编解码和图像变换硬化</text>
   <text x="1145" y="253" class="deployText">ffmpeg</text>
 
   <rect x="1595" y="78" width="460" height="215" rx="18" class="cardHost"/>

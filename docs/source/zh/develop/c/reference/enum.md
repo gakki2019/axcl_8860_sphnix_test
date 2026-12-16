@@ -222,6 +222,9 @@ typedef enum axclrtDevAttr {
     AXCL_DEVICE_ATTR_PCIE_MAX_WIDTH,          /*!< PCIe maximum link width (e.g. 8 for x8). */
     AXCL_DEVICE_ATTR_PCIE_CUR_SPEED,          /*!< PCIe current link speed in MT/s (e.g. 8000 for 8.0 GT/s). */
     AXCL_DEVICE_ATTR_PCIE_CUR_WIDTH,          /*!< PCIe current link width (e.g. 4 for x4). */
+    AXCL_DEVICE_ATTR_CARD_ID,                 /*!< Physical card ID reported by the driver (chips connected over C2C share one card);
+                                                   @ref AXCL_INVALID_CARD_ID if unknown. */
+    AXCL_DEVICE_ATTR_C2C_CHIP_ID,             /*!< C2C chip ID of the device on its card; @ref AXCL_INVALID_C2C_CHIP_ID if unknown. */
     AXCL_DEVICE_ATTR_BUTT                     /*!< Upper boundary of valid device attributes. */
 } axclrtDevAttr;
 ```
@@ -245,6 +248,8 @@ typedef enum axclrtDevAttr {
 | <a id="AXCL_DEVICE_ATTR_PCIE_MAX_WIDTH"></a>AXCL_DEVICE_ATTR_PCIE_MAX_WIDTH | - | PCIe 最大链路宽度（例如 8 表示 x8）。 |
 | <a id="AXCL_DEVICE_ATTR_PCIE_CUR_SPEED"></a>AXCL_DEVICE_ATTR_PCIE_CUR_SPEED | - | PCIe 当前链路速率，单位为 MT/s（例如 8000 表示 8.0 GT/s）。 |
 | <a id="AXCL_DEVICE_ATTR_PCIE_CUR_WIDTH"></a>AXCL_DEVICE_ATTR_PCIE_CUR_WIDTH | - | PCIe 当前链路宽度（例如 4 表示 x4）。 |
+| <a id="AXCL_DEVICE_ATTR_CARD_ID"></a>AXCL_DEVICE_ATTR_CARD_ID | - | 驱动上报的物理卡 ID（经 C2C 互联的芯片属于同一张卡）；未知时为 [AXCL_INVALID_CARD_ID](macro.md#AXCL_INVALID_CARD_ID)。 |
+| <a id="AXCL_DEVICE_ATTR_C2C_CHIP_ID"></a>AXCL_DEVICE_ATTR_C2C_CHIP_ID | - | Device 在所属卡上的 C2C 芯片 ID；未知时为 [AXCL_INVALID_C2C_CHIP_ID](macro.md#AXCL_INVALID_C2C_CHIP_ID)。 |
 | <a id="AXCL_DEVICE_ATTR_BUTT"></a>AXCL_DEVICE_ATTR_BUTT | - | 有效 Device 属性的上边界。 |
 
 <br>
@@ -319,61 +324,9 @@ typedef enum axclrtEngineDataLayout {
 
 <br>
 
-<a id="axclrtEngineDataType"></a>
-
-## 9. axclrtEngineDataType
-
-Tensor 数据类型定义。
-
-```c
-typedef enum axclrtEngineDataType {
-    AXCL_DATA_TYPE_NONE = 0,    /*!< Unspecified tensor data type. */
-    AXCL_DATA_TYPE_INT4 = 1,    /*!< Signed 4-bit integer. */
-    AXCL_DATA_TYPE_UINT4 = 2,   /*!< Unsigned 4-bit integer. */
-    AXCL_DATA_TYPE_INT8 = 3,    /*!< Signed 8-bit integer. */
-    AXCL_DATA_TYPE_UINT8 = 4,   /*!< Unsigned 8-bit integer. */
-    AXCL_DATA_TYPE_INT16 = 5,   /*!< Signed 16-bit integer. */
-    AXCL_DATA_TYPE_UINT16 = 6,  /*!< Unsigned 16-bit integer. */
-    AXCL_DATA_TYPE_INT32 = 7,   /*!< Signed 32-bit integer. */
-    AXCL_DATA_TYPE_UINT32 = 8,  /*!< Unsigned 32-bit integer. */
-    AXCL_DATA_TYPE_INT64 = 9,   /*!< Signed 64-bit integer. */
-    AXCL_DATA_TYPE_UINT64 = 10, /*!< Unsigned 64-bit integer. */
-    AXCL_DATA_TYPE_FP4 = 11,    /*!< 4-bit floating-point value. */
-    AXCL_DATA_TYPE_FP8 = 12,    /*!< 8-bit floating-point value. */
-    AXCL_DATA_TYPE_FP16 = 13,   /*!< IEEE 754 half-precision floating-point value. */
-    AXCL_DATA_TYPE_BF16 = 14,   /*!< Brain floating-point 16-bit value. */
-    AXCL_DATA_TYPE_FP32 = 15,   /*!< IEEE 754 single-precision floating-point value. */
-    AXCL_DATA_TYPE_FP64 = 16,   /*!< IEEE 754 double-precision floating-point value. */
-} axclrtEngineDataType;
-```
-
-### 9.1. 取值
-
-| 符号 | 值 | 说明 |
-|---|---|---|
-| <a id="AXCL_DATA_TYPE_NONE"></a>AXCL_DATA_TYPE_NONE | 0 | 未指定 Tensor 数据类型。 |
-| <a id="AXCL_DATA_TYPE_INT4"></a>AXCL_DATA_TYPE_INT4 | 1 | 有符号 4 位整数。 |
-| <a id="AXCL_DATA_TYPE_UINT4"></a>AXCL_DATA_TYPE_UINT4 | 2 | 无符号 4 位整数。 |
-| <a id="AXCL_DATA_TYPE_INT8"></a>AXCL_DATA_TYPE_INT8 | 3 | 有符号 8 位整数。 |
-| <a id="AXCL_DATA_TYPE_UINT8"></a>AXCL_DATA_TYPE_UINT8 | 4 | 无符号 8 位整数。 |
-| <a id="AXCL_DATA_TYPE_INT16"></a>AXCL_DATA_TYPE_INT16 | 5 | 有符号 16 位整数。 |
-| <a id="AXCL_DATA_TYPE_UINT16"></a>AXCL_DATA_TYPE_UINT16 | 6 | 无符号 16 位整数。 |
-| <a id="AXCL_DATA_TYPE_INT32"></a>AXCL_DATA_TYPE_INT32 | 7 | 有符号 32 位整数。 |
-| <a id="AXCL_DATA_TYPE_UINT32"></a>AXCL_DATA_TYPE_UINT32 | 8 | 无符号 32 位整数。 |
-| <a id="AXCL_DATA_TYPE_INT64"></a>AXCL_DATA_TYPE_INT64 | 9 | 有符号 64 位整数。 |
-| <a id="AXCL_DATA_TYPE_UINT64"></a>AXCL_DATA_TYPE_UINT64 | 10 | 无符号 64 位整数。 |
-| <a id="AXCL_DATA_TYPE_FP4"></a>AXCL_DATA_TYPE_FP4 | 11 | 4 位浮点值。 |
-| <a id="AXCL_DATA_TYPE_FP8"></a>AXCL_DATA_TYPE_FP8 | 12 | 8 位浮点值。 |
-| <a id="AXCL_DATA_TYPE_FP16"></a>AXCL_DATA_TYPE_FP16 | 13 | IEEE 754 半精度浮点值。 |
-| <a id="AXCL_DATA_TYPE_BF16"></a>AXCL_DATA_TYPE_BF16 | 14 | 16 位 Brain Floating Point 值。 |
-| <a id="AXCL_DATA_TYPE_FP32"></a>AXCL_DATA_TYPE_FP32 | 15 | IEEE 754 单精度浮点值。 |
-| <a id="AXCL_DATA_TYPE_FP64"></a>AXCL_DATA_TYPE_FP64 | 16 | IEEE 754 双精度浮点值。 |
-
-<br>
-
 <a id="axclrtEngineModelKind"></a>
 
-## 10. axclrtEngineModelKind
+## 9. axclrtEngineModelKind
 
 模型 NPU core 数量分类。
 
@@ -381,23 +334,23 @@ typedef enum axclrtEngineDataType {
 typedef enum axclrtEngineModelKind {
     AXCL_MODEL_TYPE_1CORE = 0,  /*!< Model compiled for one NPU core. */
     AXCL_MODEL_TYPE_2CORE = 1,  /*!< Model compiled for two NPU cores. */
-    AXCL_MODEL_TYPE_3CORE = 2,  /*!< Model compiled for three NPU cores. */
+    AXCL_MODEL_TYPE_3CORE = 2,  /*!< Model compiled for three NPU cores. Unsupported on AX8860. */
 } axclrtEngineModelKind;
 ```
 
-### 10.1. 取值
+### 9.1. 取值
 
 | 符号 | 值 | 说明 |
 |---|---|---|
 | <a id="AXCL_MODEL_TYPE_1CORE"></a>AXCL_MODEL_TYPE_1CORE | 0 | 为一个 NPU core 编译的模型。 |
 | <a id="AXCL_MODEL_TYPE_2CORE"></a>AXCL_MODEL_TYPE_2CORE | 1 | 为两个 NPU core 编译的模型。 |
-| <a id="AXCL_MODEL_TYPE_3CORE"></a>AXCL_MODEL_TYPE_3CORE | 2 | 为三个 NPU core 编译的模型。 |
+| <a id="AXCL_MODEL_TYPE_3CORE"></a>AXCL_MODEL_TYPE_3CORE | 2 | 为三个 NPU core 编译的模型。AX8860 不支持。 |
 
 <br>
 
 <a id="axclrtEngineVNpuKind"></a>
 
-## 11. axclrtEngineVNpuKind
+## 10. axclrtEngineVNpuKind
 
 VNPU 调度模式。
 
@@ -405,25 +358,25 @@ VNPU 调度模式。
 typedef enum axclrtEngineVNpuKind {
     AXCL_VNPU_DISABLE = 0,     /*!< Disable VNPU mode. */
     AXCL_VNPU_ENABLE = 1,      /*!< Enable VNPU mode. */
-    AXCL_VNPU_BIG_LITTLE = 2,  /*!< Select the big-little VNPU mode. */
-    AXCL_VNPU_LITTLE_BIG = 3,  /*!< Select the little-big VNPU mode. */
+    AXCL_VNPU_BIG_LITTLE = 2,  /*!< Select the big-little VNPU mode. Unsupported on AX8860. */
+    AXCL_VNPU_LITTLE_BIG = 3,  /*!< Select the little-big VNPU mode. Unsupported on AX8860. */
 } axclrtEngineVNpuKind;
 ```
 
-### 11.1. 取值
+### 10.1. 取值
 
 | 符号 | 值 | 说明 |
 |---|---|---|
 | <a id="AXCL_VNPU_DISABLE"></a>AXCL_VNPU_DISABLE | 0 | 禁用 VNPU 模式。 |
 | <a id="AXCL_VNPU_ENABLE"></a>AXCL_VNPU_ENABLE | 1 | 启用 VNPU 模式。 |
-| <a id="AXCL_VNPU_BIG_LITTLE"></a>AXCL_VNPU_BIG_LITTLE | 2 | 选择 big-little VNPU 模式。 |
-| <a id="AXCL_VNPU_LITTLE_BIG"></a>AXCL_VNPU_LITTLE_BIG | 3 | 选择 little-big VNPU 模式。 |
+| <a id="AXCL_VNPU_BIG_LITTLE"></a>AXCL_VNPU_BIG_LITTLE | 2 | 选择 big-little VNPU 模式。AX8860 不支持。 |
+| <a id="AXCL_VNPU_LITTLE_BIG"></a>AXCL_VNPU_LITTLE_BIG | 3 | 选择 little-big VNPU 模式。AX8860 不支持。 |
 
 <br>
 
 <a id="axclrtEventStatus"></a>
 
-## 12. axclrtEventStatus
+## 11. axclrtEventStatus
 
 Event 状态枚举。
 
@@ -435,7 +388,7 @@ typedef enum axclrtEventStatus {
 } axclrtEventStatus;
 ```
 
-### 12.1. 取值
+### 11.1. 取值
 
 | 符号 | 值 | 说明 |
 |---|---|---|
@@ -447,7 +400,7 @@ typedef enum axclrtEventStatus {
 
 <a id="axclrtFileTransferPolicy"></a>
 
-## 13. axclrtFileTransferPolicy
+## 12. axclrtFileTransferPolicy
 
 文件传输操作。
 
@@ -460,7 +413,7 @@ typedef enum axclrtFileTransferPolicy {
 } axclrtFileTransferPolicy;
 ```
 
-### 13.1. 取值
+### 12.1. 取值
 
 | 符号 | 值 | 说明 |
 |---|---|---|
@@ -473,7 +426,7 @@ typedef enum axclrtFileTransferPolicy {
 
 <a id="axclrtLogTarget"></a>
 
-## 14. axclrtLogTarget
+## 13. axclrtLogTarget
 
 [axclrtSetLogLevel](../other_api.md#axclrtSetLogLevel) 和 [axclrtGetLogLevel](../other_api.md#axclrtGetLogLevel) 的日志级别目标。
 
@@ -491,7 +444,7 @@ typedef enum {
 } axclrtLogTarget;
 ```
 
-### 14.1. 取值
+### 13.1. 取值
 
 | 符号 | 值 | 说明 |
 |---|---|---|
@@ -505,7 +458,7 @@ typedef enum {
 
 <a id="axclrtMemAttr"></a>
 
-## 15. axclrtMemAttr
+## 14. axclrtMemAttr
 
 [axclrtGetMemInfo](../memory_api.md#axclrtGetMemInfo) 使用的内存信息类型。
 
@@ -516,7 +469,7 @@ typedef enum axclrtMemAttr {
 } axclrtMemAttr;
 ```
 
-### 15.1. 取值
+### 14.1. 取值
 
 | 符号 | 值 | 说明 |
 |---|---|---|
@@ -527,7 +480,7 @@ typedef enum axclrtMemAttr {
 
 <a id="axclrtMemLocationType"></a>
 
-## 16. axclrtMemLocationType
+## 15. axclrtMemLocationType
 
 [axclrtPointerGetAttributes](../memory_api.md#axclrtPointerGetAttributes) 使用的内存位置类型。
 
@@ -539,7 +492,7 @@ typedef enum axclrtMemLocationType {
 } axclrtMemLocationType;
 ```
 
-### 16.1. 取值
+### 15.1. 取值
 
 | 符号 | 值 | 说明 |
 |---|---|---|
@@ -551,7 +504,7 @@ typedef enum axclrtMemLocationType {
 
 <a id="axclrtMemMallocPolicy"></a>
 
-## 17. axclrtMemMallocPolicy
+## 16. axclrtMemMallocPolicy
 
 内存分配策略枚举。
 
@@ -563,7 +516,7 @@ typedef enum axclrtMemMallocPolicy {
 } axclrtMemMallocPolicy;
 ```
 
-### 17.1. 取值
+### 16.1. 取值
 
 | 符号 | 值 | 说明 |
 |---|---|---|
@@ -575,7 +528,7 @@ typedef enum axclrtMemMallocPolicy {
 
 <a id="axclrtMemcpyKind"></a>
 
-## 18. axclrtMemcpyKind
+## 17. axclrtMemcpyKind
 
 Memcpy 类型枚举。
 
@@ -588,7 +541,7 @@ typedef enum axclrtMemcpyKind {
 } axclrtMemcpyKind;
 ```
 
-### 18.1. 取值
+### 17.1. 取值
 
 | 符号 | 值 | 说明 |
 |---|---|---|
@@ -601,7 +554,7 @@ typedef enum axclrtMemcpyKind {
 
 <a id="axclrtPointerAttributeFlag"></a>
 
-## 19. axclrtPointerAttributeFlag
+## 18. axclrtPointerAttributeFlag
 
 [axclrtPointerGetAttributes](../memory_api.md#axclrtPointerGetAttributes) 使用的指针属性标志。
 
@@ -612,7 +565,7 @@ typedef enum axclrtPointerAttributeFlag {
 } axclrtPointerAttributeFlag;
 ```
 
-### 19.1. 取值
+### 18.1. 取值
 
 | 符号 | 值 | 说明 |
 |---|---|---|
@@ -623,7 +576,7 @@ typedef enum axclrtPointerAttributeFlag {
 
 <a id="axclrtStreamStatus"></a>
 
-## 20. axclrtStreamStatus
+## 19. axclrtStreamStatus
 
 Stream 状态枚举。
 
@@ -635,10 +588,74 @@ typedef enum axclrtStreamStatus {
 } axclrtStreamStatus;
 ```
 
-### 20.1. 取值
+### 19.1. 取值
 
 | 符号 | 值 | 说明 |
 |---|---|---|
 | <a id="AXCL_STREAM_STATUS_COMPLETE"></a>AXCL_STREAM_STATUS_COMPLETE | 0 | Stream 上的所有 Task 均已完成。 |
 | <a id="AXCL_STREAM_STATUS_NOT_READY"></a>AXCL_STREAM_STATUS_NOT_READY | 1 | Stream 上至少有一个 Task 尚未完成。 |
 | <a id="AXCL_STREAM_STATUS_RESERVED"></a>AXCL_STREAM_STATUS_RESERVED | 0xFFFF | 保留值；查询调用本身失败时设置。 |
+
+<br>
+
+<a id="axShmemInitFlag"></a>
+
+## 20. axShmemInitFlag
+
+[axShmemInitAttr](struct.md#axShmemInitAttr) 中 `flags` 字段的特性标志。
+
+```c
+typedef enum axShmemInitFlag {
+    AX_SHMEM_INIT_FLAG_NONE = 0,                      /**< Default behavior: create both memory and signal heaps. */
+    AX_SHMEM_INIT_FLAG_DISABLE_SIGNALHEAP = (1u << 0), /**< Skip the hardware signal heap. Large RMA uses one DMA lane because dual-lane completion requires reserved signal slots. */
+} axShmemInitFlag;
+```
+
+### 20.1. 取值
+
+| 符号 | 值 | 说明 |
+|---|---|---|
+| <a id="AX_SHMEM_INIT_FLAG_NONE"></a>AX_SHMEM_INIT_FLAG_NONE | 0 | 默认行为：同时创建对称内存堆与硬件信号堆。 |
+| <a id="AX_SHMEM_INIT_FLAG_DISABLE_SIGNALHEAP"></a>AX_SHMEM_INIT_FLAG_DISABLE_SIGNALHEAP | (1u << 0) | 跳过为本域创建对称硬件信号堆，大块 RMA 使用单个 DMA 通道。 |
+
+<br>
+
+<a id="axShmemSignalCmp"></a>
+
+## 21. axShmemSignalCmp
+
+硬件信号等待比较条件。
+
+```c
+typedef enum axShmemSignalCmp {
+    AX_SHMEM_CMP_GE = 0,     /**< Block the stream until local `sig[idx] >= cmpVal`. */
+} axShmemSignalCmp;
+```
+
+### 21.1. 取值
+
+| 符号 | 值 | 说明 |
+|---|---|---|
+| <a id="AX_SHMEM_CMP_GE"></a>AX_SHMEM_CMP_GE | 0 | 阻塞 Stream 直到本地 `sig[idx] >= cmpVal`。 |
+
+<br>
+
+<a id="axShmemSignalOp"></a>
+
+## 22. axShmemSignalOp
+
+硬件信号更新算子。
+
+```c
+typedef enum axShmemSignalOp {
+    AX_SHMEM_SIGNAL_SET = 0, /**< Write 16-bit `sigValue` to target `sig[idx]`. */
+} axShmemSignalOp;
+```
+
+### 22.1. 取值
+
+| 符号 | 值 | 说明 |
+|---|---|---|
+| <a id="AX_SHMEM_SIGNAL_SET"></a>AX_SHMEM_SIGNAL_SET | 0 | 向目标 `sig[idx]` 写入 16 位 `sigValue`。 |
+
+<br>

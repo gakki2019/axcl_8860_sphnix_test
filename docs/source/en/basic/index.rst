@@ -1,7 +1,7 @@
 Basic
 ===================
 
-This section introduces the AXCL SDK at a product level before readers move into architecture or API details.
+This section introduces AXCL SDK fundamentals, installation, and quick start steps to help you set up your environment before diving into architecture and API references.
 
 .. toctree::
 	:maxdepth: 1

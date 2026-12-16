@@ -46,7 +46,7 @@ axclrtMemcpy(devPtr, hostPtr, size, AXCL_MEMCPY_HOST_TO_DEVICE);
 ```
 
 ```{note}
-native SDK 接口（例如 `AX_XXX_YYYY` 类接口）由 AXCL 从 Host 转发到 Device。对 Host 调用方而言，这类接口是同步的：Device 执行完 native SDK 接口并返回结果后，调用才返回。该调用在调用线程当前 Context 的默认 Stream 上执行，因此调用线程必须已有当前 Context。这里只描述 Host 侧调用行为，不说明 native SDK 接口本身在 Device 侧是同步还是异步工作。
+NATIVE SDK 接口（例如 `AX_XXX_YYYY` 类接口）由 AXCL 从 Host 转发到 Device。对 Host 调用方而言，这类接口是同步的：Device 执行完 NATIVE SDK 接口并返回结果后，调用才返回。该调用在调用线程当前 Context 的默认 Stream 上执行，因此调用线程必须已有当前 Context。这里只描述 Host 侧调用行为，不说明 NATIVE SDK 接口本身在 Device 侧是同步还是异步工作。
 ```
 
 ## 3. 异步执行：先提交，后等待
@@ -111,7 +111,7 @@ Stream 是 Context 下的逻辑任务队列：
 
 如上图所示，Stream 的执行顺序可以按以下几点理解：
 
-1. `stream0` 中的任务按 `H2D 拷贝 -> 推理任务 -> D2H 拷贝` 的顺序执行；
+1. `stream0` 中的任务按 `H2D 拷贝 -> 计算任务 -> D2H 拷贝` 的顺序执行；
 2. `stream1` 中的任务按 `task A -> task B` 的顺序执行；
 3. `stream0` 和 `stream1` 之间默认没有顺序保证，不能根据 Host 侧提交先后推断两个 Stream 上任务的实际执行先后；
 4. 如果 `stream1` 的某个任务依赖 `stream0` 的结果，需要通过 Event 等同步机制显式建立依赖关系。
@@ -123,14 +123,14 @@ Event 是 Device 侧的同步对象，用于在 Stream 执行序列中标记一�
 - **[一个 Stream 等待另一个 Stream 的执行点](#event-one-stream-wait)**：在被依赖的 Stream 中记录 Event，在依赖方 Stream 中调用 [axclrtStreamWaitEvent](../c/event_api.md#axclrtStreamWaitEvent) 等待该 Event；
 - **[多个 Stream 等待同一个执行点](#event-multi-stream-wait)**：多个 Stream 可以等待同一个 Event，Event 置位后，各等待方继续执行各自的后续任务；
 - **Host 等待 Stream 中的某个执行点**：在目标 Stream 中记录 Event 后，Host 调用 [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) 等待该 Event 置位；
-- **测量 Device 侧执行耗时**：使用两个启用 timing 的 Event 标记待测任务的起止执行点，再调用 [axclrtEventElapsedTime](../c/event_api.md#axclrtEventElapsedTime) 计算 Device 侧执行时间差。
+- **测量 Device 侧执行耗时**：使用两个启用计时的 Event 标记待测任务的起止执行点，再调用 [axclrtEventElapsedTime](../c/event_api.md#axclrtEventElapsedTime) 计算 Device 侧执行时间差。
 
 <a id="event-one-stream-wait"></a>
 
 ### 5.1. 一个 Stream 等待另一个 Stream 中的 Event
 
 ```{image} ../../asserts/event_one_wait.svg
-:alt: 一个任务等待一个事件示意图
+:alt: 一个 Stream 等待另一个 Stream 中 Event 示意图
 :align: center
 ```
 
@@ -146,7 +146,7 @@ Event 是 Device 侧的同步对象，用于在 Stream 执行序列中标记一�
 ### 5.2. 多个 Stream 等待同一个 Event
 
 ```{image} ../../asserts/event_multi_wait.svg
-:alt: 多个任务等待同一个事件示意图
+:alt: 多个 Stream 等待同一个 Event 示意图
 :align: center
 ```
 
@@ -167,8 +167,8 @@ Event 相关接口的 Host 返回语义如下：
 |---|---|---|
 | [axclrtCreateEvent](../c/event_api.md#axclrtCreateEvent) / [axclrtCreateEventWithFlags](../c/event_api.md#axclrtCreateEventWithFlags) | 创建 Event 对象 | Event 对象创建完成后返回；此时 Event 尚未记录到任何 Stream，也不表示任何任务完成 |
 | [axclrtRecordEvent](../c/event_api.md#axclrtRecordEvent) | 在指定 Stream 中记录 Event | Event record 节点提交到 Stream 后返回，不表示 Event 已经置位 |
-| [axclrtStreamWaitEvent](../c/event_api.md#axclrtStreamWaitEvent) | 在指定 Stream 中等待 Event | Event wait 节点提交到 Stream 后返回，不阻塞 Host 等待 Event 置位；真正的等待发生在目标 Stream 的执行序列中。等待针对的是提交时 Event 的最近一次记录，因此需先 record 该 Event，再提交 wait |
-| [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) | Host 等待 Event 置位 | 阻塞 Host 调用线程，直到 Event 的最近一次记录完成或返回错误；如果 Event 从未被记录，则立即返回。[axclrtSynchronizeEventWithTimeout](../c/event_api.md#axclrtSynchronizeEventWithTimeout) 在超时时也会返回 |
+| [axclrtStreamWaitEvent](../c/event_api.md#axclrtStreamWaitEvent) | 在指定 Stream 中等待 Event | Event wait 节点提交到 Stream 后返回，不阻塞 Host 等待 Event 置位；真正的等待发生在目标 Stream 的执行序列中。等待针对的是提交时 Event 的最近一次记录，因此需先记录该 Event，再提交等待 |
+| [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) | Host 等待 Event 置位 | 阻塞 Host 调用线程，直到 Event 的最近一次记录完成或返回错误；如果 Event 从未被记录，则立即返回。[axclrtSynchronizeEventWithTimeout](../c/event_api.md#axclrtSynchronizeEventWithTimeout) 在超时时也会返回失败 |
 | [axclrtDestroyEvent](../c/event_api.md#axclrtDestroyEvent) | 销毁 Event 对象 | 不等待即返回。已提交的 record 点和 wait 点仍照常完成。销毁后不得再使用该句柄 |
 
 ## 6. Synchronize：等待任务完成
@@ -244,7 +244,7 @@ axclrtCreateStream
 
 1. Host 向 `s0` 提交 `task A`，并调用 [axclrtRecordEvent](../c/event_api.md#axclrtRecordEvent) 在 `task A` 后记录 Event `e`；Host 向 `s1` 提交 `independent task`，并调用 [axclrtStreamWaitEvent](../c/event_api.md#axclrtStreamWaitEvent) 插入等待节点；
 2. [axclrtStreamWaitEvent](../c/event_api.md#axclrtStreamWaitEvent) 只向 `s1` 插入等待节点，不阻塞 Host 等待 Event 置位，Host 可以继续向 `s1` 提交后续 `task B`；
-3. Device 执行时，`s1` 执行到 `WaitEvent(e)` 后会等待 `s0` 中 `RecordEvent(e)` 置位；
+3. Device 执行时，`s1` 执行到等待节点（`axclrtStreamWaitEvent(s1, e)`）后会等待 `s0` 中的记录点（`axclrtRecordEvent(e, s0)`）置位；
 4. Event `e` 置位后，`s1` 才继续执行 `task B`。因此，Event 建立的是 `task A -> task B` 的跨 Stream 顺序关系。
 
 ## 8. 相关文档

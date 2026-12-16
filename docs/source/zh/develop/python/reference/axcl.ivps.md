@@ -14,8 +14,8 @@
 - [axcl.ivps.release_chn_frame](#axcl.ivps.release_chn_frame): 释放从 IVPS 通道获取的帧。处理完成后，将帧缓冲区归还给 IVPS 资源池。
 - [axcl.ivps.enable_chn](#axcl.ivps.enable_chn): 启用 IVPS 通道。启用指定通道的输出处理。
 - [axcl.ivps.disable_chn](#axcl.ivps.disable_chn): 禁用 IVPS 通道。停止指定通道的输出处理。
-- [axcl.ivps.get_chn_fd](#axcl.ivps.get_chn_fd): 获取 IVPS 通道的文件描述符。返回可用于 poll/select 式事件处理的文件描述符。
-- [axcl.ivps.close_all_fd](#axcl.ivps.close_all_fd): 关闭所有 IVPS 文件描述符。关闭为 IVPS 通道事件处理而打开的文件描述符。
+- [axcl.ivps.get_chn_fd](#axcl.ivps.get_chn_fd): 获取 IVPS 通道的文件描述符。Host 不支持此接口。
+- [axcl.ivps.close_all_fd](#axcl.ivps.close_all_fd): 关闭所有 IVPS 文件描述符。Host 不支持此接口。
 - [axcl.ivps.set_grp_attr](#axcl.ivps.set_grp_attr): 设置组属性。更新 IVPS 组的相关属性。
 - [axcl.ivps.get_grp_attr](#axcl.ivps.get_grp_attr): 获取组属性。返回 IVPS 组的相关属性。
 - [axcl.ivps.set_chn_attr](#axcl.ivps.set_chn_attr): 设置通道属性。更新 IVPS 通道的输出大小、格式、帧率、缓冲区、缩放及相关属性。
@@ -565,7 +565,7 @@ ret = axcl.ivps.disable_chn(ivps_grp, ivps_chn)
 
 ### 2.13. axcl.ivps.get_chn_fd
 
-获取 IVPS 通道的文件描述符。返回可用于 poll/select 式事件处理的文件描述符。
+获取 IVPS 通道的文件描述符。Host 不支持此接口。
 
 #### 2.13.1. 函数
 
@@ -590,7 +590,7 @@ AX_S32 AX_IVPS_GetChnFd(IVPS_GRP IvpsGrp, IVPS_CHN IvpsChn);
 
 #### 2.13.3. 返回值
 
-- `ret`: *int* — 有效的文件描述符。组 ID 或通道 ID 无效。失败；返回 IVPS 错误码。
+- `ret`: *int* — 在 Host 上返回 `AXCL_DEF_NATIVE_ERR(AXCL_ERR_UNSUPPORT)`，不返回文件描述符。请勿在 Host 上调用此接口。
 
 #### 2.13.4. 说明
 
@@ -608,7 +608,7 @@ ret = axcl.ivps.get_chn_fd(ivps_grp, ivps_chn)
 
 ### 2.14. axcl.ivps.close_all_fd
 
-关闭所有 IVPS 文件描述符。关闭为 IVPS 通道事件处理而打开的文件描述符。
+关闭所有 IVPS 文件描述符。Host 不支持此接口。
 
 #### 2.14.1. 函数
 
@@ -630,7 +630,7 @@ AX_S32 AX_IVPS_CloseAllFd(void);
 
 #### 2.14.3. 返回值
 
-- `ret`: *int* — 成功。失败；返回 IVPS 错误码。
+- `ret`: *int* — 在 Host 上返回 `AXCL_DEF_NATIVE_ERR(AXCL_ERR_UNSUPPORT)`。请勿在 Host 上调用此接口。
 
 #### 2.14.4. 说明
 

@@ -64,11 +64,11 @@ cd axcl/drv/build
 make clean && make all install
 ```
 
-The `all` target builds the modules under `drv/build/out/...`; the `install` target builds them if needed and copies the `.ko` files to `drv/build/ko/...`.
+The `all` target builds the modules under `axcl/drv/build/out/...`; the `install` target builds them if needed and copies the `.ko` files to `axcl/drv/build/ko/...`.
 
 ## 4. Cross Compilation
 
-Build and install against the arm64 kernel build output of the SDK (`AX8860_emmc` project in this example):
+Build and install against the arm64 kernel build output of the SDK (`AX8860_emmc` project in this example; for other targets, replace `CROSS_COMPILE` and `KERNEL_DIR` with your actual cross toolchain and kernel paths—see [User Space](usr.md) for the fixed AX8860 toolchain):
 
 ```bash
 cd axcl/drv/build
@@ -85,7 +85,7 @@ make ARCH=arm64 \
 ```{note}
 - A relative `KERNEL_DIR` is resolved against the directory where `make` runs.
 - `<kernel>` in the output path is read from `$(KERNEL_DIR)/include/config/kernel.release`; if the file does not exist, `uname -r` is used.
-- You can also run `make` in a single module directory under `axcl/drv/src/`. The modules it depends on must already be built for the same `<arch>-<kernel>`, because it links against their `Module.symvers` under `drv/build/out/`. For example, `ax_comm` needs `ax_pcieh_core` and `ax_pcieh_xfer`. `distclean` is only available in `axcl/drv/build` and `axcl/drv/src`.
+- You can also run `make` in a single module directory under `axcl/drv/src/`. The modules it depends on must already be built for the same `<arch>-<kernel>`, because it links against their `Module.symvers` under `axcl/drv/build/out/`. For example, `ax_comm` needs `ax_pcieh_core` and `ax_pcieh_xfer`. `distclean` is only available in `axcl/drv/build` and `axcl/drv/src`.
 - The relative depth to the kernel build output differs per module directory (for example, `axcl/drv/src/comm` is two levels shallower than `axcl/drv/src/pcie/host/core`). Prefer an absolute `KERNEL_DIR` so the same value works in any module directory.
 ```
 

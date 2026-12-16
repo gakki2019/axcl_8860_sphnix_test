@@ -22,6 +22,238 @@ typedef struct axCclRootInfo {
 
 <br>
 
+<a id="axShmemDeviceCaps"></a>
+
+## axShmemDeviceCaps
+
+Per-device SHMEM hardware capability snapshot.
+
+Query before choosing `symmetricHeapSize` and `symmetricSigCount`. All availability fields are point-in-time snapshots and may change with concurrent domains or libraries such as AXCCL.
+
+```c
+typedef struct axShmemDeviceCaps {
+    uint32_t structSize;              /**< Must be `sizeof(axShmemDeviceCaps)`. */
+    uint32_t chipId;                  /**< Physical chip ID of this device. */
+    uint32_t c2cChipCount;            /**< Online remote chips reachable over C2C (excluding local chip, including hardware multi-hop). */
+    uint32_t sigSlotsTotal;           /**< Total NeuLink hardware signal slots on this chip (512 on AX8860). */
+    uint32_t sigSlotsAvailable;       /**< Available signal slots, or UINT32_MAX when the device cannot report the count. */
+    uint32_t availableMappingWindows; /**< Free dynamic DDR windows, or UINT32_MAX when the count is unavailable. */
+    uint64_t maxSingleHeapBytes;      /**< All-peer planning size: smallest of the largest known DDR apertures to online peers. A selected subdomain can differ. With incomplete topology data the estimate is 2 GiB. */
+    uint32_t flags;                   /**< Bit 0: observed multi-hop route. Bit 1: at least one fixed DDR window observed. */
+    uint32_t reserved[3];             /**< Must be zero on input; cleared to zero on output. */
+} axShmemDeviceCaps;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| structSize | uint32_t | Must be sizeof(axShmemDeviceCaps). |
+| chipId | uint32_t | Physical chip ID of this device. |
+| c2cChipCount | uint32_t | Online remote chips reachable over C2C (excluding local chip, including hardware multi-hop). |
+| sigSlotsTotal | uint32_t | Total NeuLink hardware signal slots on this chip (512 on AX8860). |
+| sigSlotsAvailable | uint32_t | Available signal slots, or UINT32_MAX when the device cannot report the count. |
+| availableMappingWindows | uint32_t | Free dynamic DDR windows, or UINT32_MAX when the count is unavailable. |
+| maxSingleHeapBytes | uint64_t | All-peer planning size: smallest of the largest known DDR apertures to online peers. A selected subdomain can differ. With incomplete topology data the estimate is 2 GiB. |
+| flags | uint32_t | Bit 0: observed multi-hop route. Bit 1: at least one fixed DDR window observed. |
+| reserved | uint32_t[3] | Must be zero on input; cleared to zero on output. |
+
+<br>
+
+<a id="axShmemHeapInfo"></a>
+
+## axShmemHeapInfo
+
+Symmetric memory heap and hardware signal heap usage snapshot.
+
+```c
+typedef struct axShmemHeapInfo {
+    uint64_t memHeapTotalBytes;  /**< Total symmetric DDR heap size in bytes. */
+    uint64_t memHeapFreeBytes;   /**< Logical payload budget: heap size minus bytes in recorded user allocations. Alignment padding and fragmentation can reduce allocatable space. */
+    uint64_t maxSingleHeapBytes; /**< Device single-heap limit reported by the device (uses `memHeapTotalBytes` when the capability query is unsupported). */
+    uint32_t sigHeapTotalSlots;  /**< Total user hardware signal slots configured for this domain. */
+    uint32_t sigHeapFreeSlots;   /**< Remaining unallocated user hardware signal slots. */
+    uint64_t memHeapUniqueId;    /**< Domain-wide unique ID for the symmetric DDR memory heap. */
+    uint64_t sigHeapUniqueId;    /**< Domain-wide unique ID for the symmetric hardware signal heap. */
+} axShmemHeapInfo;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| memHeapTotalBytes | uint64_t | Total symmetric DDR heap size in bytes. |
+| memHeapFreeBytes | uint64_t | Logical payload budget: heap size minus bytes in recorded user allocations. Alignment padding and fragmentation can reduce allocatable space. |
+| maxSingleHeapBytes | uint64_t | Device single-heap limit reported by the device (uses memHeapTotalBytes when the capability query is unsupported). |
+| sigHeapTotalSlots | uint32_t | Total user hardware signal slots configured for this domain. |
+| sigHeapFreeSlots | uint32_t | Remaining unallocated user hardware signal slots. |
+| memHeapUniqueId | uint64_t | Domain-wide unique ID for the symmetric DDR memory heap. |
+| sigHeapUniqueId | uint64_t | Domain-wide unique ID for the symmetric hardware signal heap. |
+
+<br>
+
+<a id="axShmemInitAttr"></a>
+
+## axShmemInitAttr
+
+Initialization attributes of one PE.
+
+Every PE uses the same effective heap size, effective signal count, flags, world size, and UniqueId. Each PE uses a distinct rank, process, and physical device.
+
+```c
+typedef struct axShmemInitAttr {
+    uint32_t structSize;        /**< Must equal `sizeof(axShmemInitAttr)`. */
+    uint32_t flags;             /**< Bitmask of @ref axShmemInitFlag. */
+    uint64_t symmetricHeapSize; /**< Per-PE symmetric DDR heap bytes (4 KiB aligned, < 4 GiB). Zero selects the environment or library default. */
+    uint32_t symmetricSigCount; /**< Per-PE user signal slots (0 selects 64). The API limit is 4096. AX8860 reserves `2 * nPes + 2` internal slots out of 512 (e.g., up to 502 on 4 PEs and 446 on 32 PEs), subject to availability. Ignored when the signal heap is disabled. */
+    int32_t nPes;               /**< Total PEs in the domain. The API accepts 1 to 32. The driver topology and C2C windows constrain hardware domains. Identical on every PE. */
+    int32_t myPe;               /**< This PE's rank in `[0, nPes - 1]`. */
+    axShmemUniqueId uniqueId;   /**< Bootstrap blob from @ref axShmemGetUniqueId on PE 0, broadcast out of band. */
+    uint32_t reserved[8];       /**< Must be zero. */
+} axShmemInitAttr;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| structSize | uint32_t | Must equal sizeof(axShmemInitAttr). |
+| flags | uint32_t | Bitmask of [axShmemInitFlag](enum.md#axShmemInitFlag). |
+| symmetricHeapSize | uint64_t | Per-PE symmetric DDR heap bytes (4 KiB aligned, < 4 GiB). Zero selects the environment or library default. |
+| symmetricSigCount | uint32_t | Per-PE user signal slots (0 selects 64). The API limit is 4096. AX8860 reserves 2 * nPes + 2 internal slots out of 512 (e.g., up to 502 on 4 PEs and 446 on 32 PEs), subject to availability. Ignored when the signal heap is disabled. |
+| nPes | int32_t | Total PEs in the domain. The API accepts 1 to 32. The driver topology and C2C windows constrain hardware domains. Identical on every PE. |
+| myPe | int32_t | This PE's rank in [0, nPes - 1]. |
+| uniqueId | axShmemUniqueId | Bootstrap blob from [axShmemGetUniqueId](../axshmem_api.md#axShmemGetUniqueId) on PE 0, broadcast out of band. |
+| reserved | uint32_t[8] | Must be zero. |
+
+<br>
+
+<a id="axShmemPeerAddrInfo"></a>
+
+## axShmemPeerAddrInfo
+
+Peer physical / C2C window accessibility descriptor for Native and UserWorker interop.
+
+```c
+typedef struct axShmemPeerAddrInfo {
+    int32_t pe;             /**< Target PE rank. */
+    uint32_t chipId;        /**< Target physical chip ID. */
+    uint64_t localWindowPa; /**< Local PA for self, or mapped C2C window alias (fixed or dynamic) for a directly accessible peer; zero if unavailable. */
+    uint64_t remotePa;      /**< Target PE's native physical address. */
+    uint64_t heapOffset;    /**< Low 62 bits hold the byte offset. The upper two window-selector bits are zero. */
+    uint64_t maxAccessSize; /**< Contiguous bytes from this pointer to the end of its symmetric allocation. */
+    uint32_t flags;         /**< Bitmask of `AX_SHMEM_PEER_ADDR_FLAG_*`: Bit 0 direct access (`localWindowPa != 0`), Bit 1 multi-hop (`route_depth > 1`), Bit 2 dynamic DDR C2C window alias. */
+    uint32_t reserved[3];   /**< Reserved, set to zero. */
+} axShmemPeerAddrInfo;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| pe | int32_t | Target PE rank. |
+| chipId | uint32_t | Target physical chip ID. |
+| localWindowPa | uint64_t | Local PA for self, or mapped C2C window alias (fixed or dynamic) for a directly accessible peer; zero if unavailable. |
+| remotePa | uint64_t | Target PE's native physical address. |
+| heapOffset | uint64_t | Low 62 bits hold the byte offset. The upper two window-selector bits are zero. |
+| maxAccessSize | uint64_t | Contiguous bytes from this pointer to the end of its symmetric allocation. |
+| flags | uint32_t | Bitmask of AX_SHMEM_PEER_ADDR_FLAG_*: Bit 0 direct access (localWindowPa != 0), Bit 1 multi-hop (route_depth > 1), Bit 2 dynamic DDR C2C window alias. |
+| reserved | uint32_t[3] | Reserved, set to zero. |
+
+<br>
+
+<a id="axShmemPutOp"></a>
+
+## axShmemPutOp
+
+Single entry of a batched one-sided Put (with optional fused hardware signal).
+
+```c
+typedef struct axShmemPutOp {
+    void *remoteDst;       /**< This PE's symmetric `devPtr` identifying the offset on target `pe`. */
+    const void *localSrc;  /**< Local device `devPtr` (symmetric or ordinary @ref axclrtMalloc buffer). */
+    size_t nbytes;         /**< Byte length to transfer (0 skips payload, still honors `signal` if non-NULL). */
+    int32_t pe;            /**< Target PE rank in `[0, nPes - 1]`. */
+    axShmemSignal signal;  /**< Optional symmetric hardware signal (`NULL` for a plain Put). */
+    uint32_t sigIndex;     /**< Slot index inside `signal`. */
+    uint16_t sigValue;     /**< 16-bit value written when `signal` is non-NULL. */
+    axShmemSignalOp sigOp; /**< Signal operator (@ref AX_SHMEM_SIGNAL_SET). */
+} axShmemPutOp;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| remoteDst | void * | This PE's symmetric devPtr identifying the offset on target pe. |
+| localSrc | const void * | Local device devPtr (symmetric or ordinary [axclrtMalloc](../memory_api.md#axclrtMalloc) buffer). |
+| nbytes | size_t | Byte length to transfer (0 skips payload, still honors signal if non-NULL). |
+| pe | int32_t | Target PE rank in [0, nPes - 1]. |
+| signal | axShmemSignal | Optional symmetric hardware signal (NULL for a plain Put). |
+| sigIndex | uint32_t | Slot index inside signal. |
+| sigValue | uint16_t | 16-bit value written when signal is non-NULL. |
+| sigOp | axShmemSignalOp | Signal operator ([AX_SHMEM_SIGNAL_SET](enum.md#AX_SHMEM_SIGNAL_SET)). |
+
+<br>
+
+<a id="axShmemSignalAddrInfo"></a>
+
+## axShmemSignalAddrInfo
+
+Peer hardware signal physical / C2C window address and slot descriptor for Native and UserWorker interop.
+
+```c
+typedef struct axShmemSignalAddrInfo {
+    int32_t pe;              /**< Target PE rank. */
+    uint32_t chipId;         /**< Target physical chip ID. */
+    uint64_t localWindowPa;  /**< Local PA for self, or fixed C2C register-window alias for a remote peer. */
+    uint64_t remotePa;       /**< Target PE's native hardware signal physical address. */
+    uint32_t heapSlot;       /**< Heap-relative signal slot index (`start_slot + sigIndex`). */
+    uint32_t hwSlot;         /**< Target chip's absolute NeuLink hardware signal slot index (`sigHeapStartSlot + heapSlot`). */
+    uint32_t remainingSlots; /**< Contiguous slots from `sigIndex` to the end of this signal group (`count - sigIndex`). */
+    uint32_t flags;          /**< Bit 0: direct C2C access available (`localWindowPa != 0`); Bit 1: multi-hop route (`route_depth > 1`). */
+    uint32_t reserved[4];    /**< Reserved, set to zero. */
+} axShmemSignalAddrInfo;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| pe | int32_t | Target PE rank. |
+| chipId | uint32_t | Target physical chip ID. |
+| localWindowPa | uint64_t | Local PA for self, or fixed C2C register-window alias for a remote peer. |
+| remotePa | uint64_t | Target PE's native hardware signal physical address. |
+| heapSlot | uint32_t | Heap-relative signal slot index (start_slot + sigIndex). |
+| hwSlot | uint32_t | Target chip's absolute NeuLink hardware signal slot index (sigHeapStartSlot + heapSlot). |
+| remainingSlots | uint32_t | Contiguous slots from sigIndex to the end of this signal group (count - sigIndex). |
+| flags | uint32_t | Bit 0: direct C2C access available (localWindowPa != 0); Bit 1: multi-hop route (route_depth > 1). |
+| reserved | uint32_t[4] | Reserved, set to zero. |
+
+<br>
+
+<a id="axShmemUniqueId"></a>
+
+## axShmemUniqueId
+
+Wire-stable bootstrap blob generated on PE 0 and distributed out of band.
+
+Contains no pointers or Host handles and can be serialized across processes via any out-of-band channel (files, pipes, sockets, MPI, or TCPStore).
+
+```c
+typedef struct axShmemUniqueId {
+    uint8_t internal[AX_SHMEM_UNIQUE_ID_BYTES]; /**< Opaque bootstrap bytes. */
+} axShmemUniqueId;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| internal | uint8_t[AX_SHMEM_UNIQUE_ID_BYTES] | Opaque bootstrap bytes. |
+
+<br>
+
 <a id="axclMinidumpConfig"></a>
 
 ## axclMinidumpConfig
@@ -43,6 +275,130 @@ typedef struct {
 |---|---|---|
 | dump_dir | const char * | Preferred dump directory. An environment-configured directory takes precedence. |
 | dump_type | const char * | Reserved for future use. Currently ignored. |
+
+<br>
+
+<a id="axclYolov5Params"></a>
+
+## axclYolov5Params
+
+Parameter block of the [AXCL_CPU_KERNEL_YOLOV5_DECODE](macro.md#AXCL_CPU_KERNEL_YOLOV5_DECODE) kernel.
+
+Inputs are the three FP32 NHWC heads, in stride 8, 16, 32 order. Head `i` must have `dims == {1, modelHeight / (8 << i), modelWidth / (8 << i), 3 * (numClasses + 5)}`.
+
+Output 0 is `dets` FP32 `[capacity, 6]`, one detection per row as `cx, cy, w, h, score, class`, with the coordinates normalized by the model input size. Output 1 is `count` INT32 `[1]`. The two must not overlap: `count` is written after the detections, so one buffer serving as both would put the integer on top of the first box. The kernel rejects a launch whose two output ranges intersect.
+
+Non-maximum suppression is always per class, and each cell always has three anchors, matching the Host reference implementation.
+
+```c
+typedef struct axclYolov5Params {
+    int32_t modelWidth;    /**< Model input width in pixels. */
+    int32_t modelHeight;   /**< Model input height in pixels. */
+    uint32_t numClasses;   /**< Number of classes the model predicts. */
+    float anchors[AXCL_YOLOV5_HEAD_CNT][AXCL_YOLOV5_ANCHORS_PER_CELL * 2]; /**< Per head: w0,h0,w1,h1,w2,h2. */
+    float confThreshold;   /**< Score threshold, already clamped by the caller to [0.001, 0.999]. */
+    float nmsThreshold;    /**< IoU threshold of the per-class NMS. */
+    uint32_t maxDet;       /**< Detections to keep after NMS. Must not exceed the capacity of output 0. */
+    uint32_t parallelChunks; /**< Requested decode chunks; 0 uses the framework default. */
+} axclYolov5Params;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| modelWidth | int32_t | Model input width in pixels. |
+| modelHeight | int32_t | Model input height in pixels. |
+| numClasses | uint32_t | Number of classes the model predicts. |
+| anchors | float[AXCL_YOLOV5_HEAD_CNT][AXCL_YOLOV5_ANCHORS_PER_CELL *2] | Per head: w0,h0,w1,h1,w2,h2. |
+| confThreshold | float | Score threshold, already clamped by the caller to [0.001, 0.999]. |
+| nmsThreshold | float | IoU threshold of the per-class NMS. |
+| maxDet | uint32_t | Detections to keep after NMS. Must not exceed the capacity of output 0. |
+| parallelChunks | uint32_t | Requested decode chunks; 0 uses the framework default. |
+
+<br>
+
+<a id="axclrtCpuKernelArgs"></a>
+
+## axclrtCpuKernelArgs
+
+Arguments of one CPU kernel launch.
+
+```c
+typedef struct axclrtCpuKernelArgs {
+    uint32_t inputCount;                    /**< Number of entries in inputs. */
+    const axclrtCpuKernelTensor *inputs;    /**< Input tensors, in the order declared by the kernel. */
+    uint32_t outputCount;                   /**< Number of entries in outputs. */
+    const axclrtCpuKernelTensor *outputs;   /**< Output tensors, in the order declared by the kernel. */
+    const void *params;                     /**< Kernel-defined parameter block, copied at launch. May be NULL if paramsSize is 0. */
+    uint32_t paramsSize;                    /**< Byte length of params. */
+} axclrtCpuKernelArgs;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| inputCount | uint32_t | Number of entries in inputs. |
+| inputs | const axclrtCpuKernelTensor * | Input tensors, in the order declared by the kernel. |
+| outputCount | uint32_t | Number of entries in outputs. |
+| outputs | const axclrtCpuKernelTensor * | Output tensors, in the order declared by the kernel. |
+| params | const void * | Kernel-defined parameter block, copied at launch. May be NULL if paramsSize is 0. |
+| paramsSize | uint32_t | Byte length of params. |
+
+<br>
+
+<a id="axclrtCpuKernelInfo"></a>
+
+## axclrtCpuKernelInfo
+
+Information about a kernel, reported by the Device.
+
+```c
+typedef struct axclrtCpuKernelInfo {
+    char name[AXCL_CPU_KERNEL_NAME_LEN];         /**< Kernel name. */
+    char version[AXCL_CPU_KERNEL_VERSION_LEN];   /**< Kernel version string. */
+    uint32_t inputCount;       /**< Number of input tensors the kernel expects. */
+    uint32_t outputCount;      /**< Number of output tensors the kernel produces. */
+} axclrtCpuKernelInfo;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| name | char[AXCL_CPU_KERNEL_NAME_LEN] | Kernel name. |
+| version | char[AXCL_CPU_KERNEL_VERSION_LEN] | Kernel version string. |
+| inputCount | uint32_t | Number of input tensors the kernel expects. |
+| outputCount | uint32_t | Number of output tensors the kernel produces. |
+
+<br>
+
+<a id="axclrtCpuKernelTensor"></a>
+
+## axclrtCpuKernelTensor
+
+Description of one tensor passed to a CPU kernel.
+
+```c
+typedef struct axclrtCpuKernelTensor {
+    void *devPtr;                                  /**< Device memory handle from axclrtMalloc / axclrtMallocCached. */
+    uint64_t size;                                 /**< Byte length used by the kernel, starting at devPtr. */
+    AX_ENGINE_DATA_TYPE_T dataType;                /**< Element data type. */
+    uint32_t dimCount;                             /**< Number of valid entries in dims. */
+    uint32_t dims[AXCL_CPU_KERNEL_MAX_DIM_CNT];    /**< Shape in logical order. */
+} axclrtCpuKernelTensor;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| devPtr | void * | Device memory handle from axclrtMalloc / axclrtMallocCached. |
+| size | uint64_t | Byte length used by the kernel, starting at devPtr. |
+| dataType | AX_ENGINE_DATA_TYPE_T | Element data type. |
+| dimCount | uint32_t | Number of valid entries in dims. |
+| dims | uint32_t[AXCL_CPU_KERNEL_MAX_DIM_CNT] | Shape in logical order. |
 
 <br>
 
@@ -96,6 +452,90 @@ typedef struct axclrtEngineIODims {
 
 <br>
 
+<a id="axclrtEngineStreamIOAttr"></a>
+
+## axclrtEngineStreamIOAttr
+
+Per-IO memory and access attribute descriptor.
+
+Layout mirrors AX_ENGINE_STREAM_IO_ATTR_T.
+
+```c
+typedef struct axclrtEngineStreamIOAttr {
+    uint32_t nMemType;          /**< @ref axclrtEngineStreamMemType. */
+    uint32_t nAccess;           /**< @ref axclrtEngineStreamAccessMode. */
+} axclrtEngineStreamIOAttr;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| nMemType | uint32_t | [axclrtEngineStreamMemType](enum.md#axclrtEngineStreamMemType). |
+| nAccess | uint32_t | [axclrtEngineStreamAccessMode](enum.md#axclrtEngineStreamAccessMode). |
+
+<br>
+
+<a id="axclrtEngineStreamRunOptions"></a>
+
+## axclrtEngineStreamRunOptions
+
+Per-submission options for [axclrtEngineRunAsync](../engine_api.md#axclrtEngineRunAsync).
+
+Layout mirrors AX_ENGINE_STREAM_RUN_OPTIONS_T. Zero-initialization selects shape group 0.
+
+```c
+typedef struct axclrtEngineStreamRunOptions {
+    uint32_t nSize;                               /**< sizeof(axclrtEngineStreamRunOptions). */
+    uint32_t nVersion;                            /**< AXCL_ENGINE_STREAM_VERSION. */
+    uint32_t nInputAttrCount;                     /**< Must equal io->nInputSize (or 0 for default READ). */
+    uint32_t nOutputAttrCount;                    /**< Must equal io->nOutputSize (or 0 for default WRITE). */
+    const axclrtEngineStreamIOAttr *pInputAttrs;  /**< NULL when nInputAttrCount is 0. */
+    const axclrtEngineStreamIOAttr *pOutputAttrs; /**< NULL when nOutputAttrCount is 0. */
+    uint32_t nGroupIndex;                         /**< Shape group index of this model; must be 0 initially. */
+    uint32_t nReserved32;                         /**< Must be 0. */
+    uint64_t u64Reserved[4];                      /**< Must be 0. */
+} axclrtEngineStreamRunOptions;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| nSize | uint32_t | sizeof(axclrtEngineStreamRunOptions). |
+| nVersion | uint32_t | AXCL_ENGINE_STREAM_VERSION. |
+| nInputAttrCount | uint32_t | Must equal io->nInputSize (or 0 for default READ). |
+| nOutputAttrCount | uint32_t | Must equal io->nOutputSize (or 0 for default WRITE). |
+| pInputAttrs | const axclrtEngineStreamIOAttr * | NULL when nInputAttrCount is 0. |
+| pOutputAttrs | const axclrtEngineStreamIOAttr * | NULL when nOutputAttrCount is 0. |
+| nGroupIndex | uint32_t | Shape group index of this model; must be 0 initially. |
+| nReserved32 | uint32_t | Must be 0. |
+| u64Reserved | uint64_t[4] | Must be 0. |
+
+<br>
+
+<a id="axclrtIpcEventHandle"></a>
+
+## axclrtIpcEventHandle
+
+Opaque IPC Event credential. Transfer all 64 bytes unchanged between processes.
+
+An axclrtEvent is process-local and cannot be used in place of this credential.
+
+```c
+typedef struct {
+    uint8_t reserved[64];
+} axclrtIpcEventHandle;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| reserved | uint8_t[64] | - |
+
+<br>
+
 <a id="axclrtMemLocation"></a>
 
 ## axclrtMemLocation
@@ -115,6 +555,30 @@ typedef struct axclrtMemLocation {
 |---|---|---|
 | type | axclrtMemLocationType | Memory location type. |
 | id | int32_t | Virtual device ID for device memory; otherwise -1. |
+
+<br>
+
+<a id="axclrtMemcpyBatchAttr"></a>
+
+## axclrtMemcpyBatchAttr
+
+Source and destination memory locations shared by a run of consecutive batch segments.
+
+```c
+typedef struct axclrtMemcpyBatchAttr {
+    axclrtMemLocation dstLoc;  /**< Declared location of the destination of every segment in the run. */
+    axclrtMemLocation srcLoc;  /**< Declared location of the source of every segment in the run. */
+    uint8_t rsv[16];           /**< Reserved; must be all zero. */
+} axclrtMemcpyBatchAttr;
+```
+
+### Fields
+
+| Name | Type | Description |
+|---|---|---|
+| dstLoc | axclrtMemLocation | Declared location of the destination of every segment in the run. |
+| srcLoc | axclrtMemLocation | Declared location of the source of every segment in the run. |
+| rsv | uint8_t[16] | Reserved; must be all zero. |
 
 <br>
 
@@ -154,6 +618,18 @@ typedef struct axCclCommRec* axCclComm
 
 <br>
 
+<a id="axShmemSignal"></a>
+
+## axShmemSignal
+
+Opaque handle for a contiguous group of symmetric hardware signals (16-bit slots).
+
+```c
+typedef struct axShmemSignalRec* axShmemSignal
+```
+
+<br>
+
 <a id="axclError"></a>
 
 ## axclError
@@ -170,6 +646,30 @@ typedef int32_t axclError
 
 ```c
 typedef void* axclrtContext
+```
+
+<br>
+
+<a id="axclrtCpuKernel"></a>
+
+## axclrtCpuKernel
+
+Opaque handle of one kernel inside a loaded module.
+
+```c
+typedef void* axclrtCpuKernel
+```
+
+<br>
+
+<a id="axclrtCpuKernelModule"></a>
+
+## axclrtCpuKernelModule
+
+Opaque handle of a CPU kernel library loaded on a Device.
+
+```c
+typedef void* axclrtCpuKernelModule
 ```
 
 <br>

@@ -35,11 +35,12 @@
 - [axcl.rt.engine_destroy_io_info_v2](#axcl.rt.engine_destroy_io_info_v2): 释放直接通过 C API 获取的原始元数据指针。
 - [axcl.rt.engine_execute_v2](#axcl.rt.engine_execute_v2): 一次 C 调用执行完整的 IO 绑定，无需 CreateIO 或逐个缓冲区的 setter。
 - [axcl.rt.engine_execute_async_v2](#axcl.rt.engine_execute_async_v2): 一次提交完整的 IO 绑定；通过 Stream 同步观察完成情况和错误。
-- [axcl.rt.engine_init](#axcl.rt.engine_init): 初始化调用线程当前 Context 关联设备上的 Engine。
+- [axcl.rt.engine_init](#axcl.rt.engine_init): 已废弃的兼容性空实现；Engine 由设备侧 Worker 自动初始化。
 - [axcl.rt.engine_get_vnpu_kind](#axcl.rt.engine_get_vnpu_kind): 获取当前 Context 关联设备上 Engine 的 VNPU 模式。
-- [axcl.rt.engine_finalize](#axcl.rt.engine_finalize): 去初始化当前 Context 关联设备上的 Engine。
+- [axcl.rt.engine_finalize](#axcl.rt.engine_finalize): 已废弃的兼容性空实现；Engine 由设备侧 Worker 自动反初始化。
 - [axcl.rt.engine_load_from_file](#axcl.rt.engine_load_from_file): 从 Host 文件加载离线模型到当前设备的 Engine。
 - [axcl.rt.engine_load_from_mem](#axcl.rt.engine_load_from_mem): 从 Device 内存加载离线模型到当前设备的 Engine。
+- [axcl.rt.engine_load_from_host_mem](#axcl.rt.engine_load_from_host_mem): 从 Host 内存加载离线模型到当前设备的 Engine。
 - [axcl.rt.engine_unload](#axcl.rt.engine_unload): 从当前设备的 Engine 卸载模型。
 - [axcl.rt.engine_get_model_compiler_version](#axcl.rt.engine_get_model_compiler_version): 获取已加载模型中保存的编译工具链版本。
 - [axcl.rt.engine_set_affinity](#axcl.rt.engine_set_affinity): 设置已加载模型的 NPU 核亲和性掩码。
@@ -112,6 +113,8 @@
 - [axcl.rt.memcmp_async](#axcl.rt.memcmp_async): 向指定 Stream 异步提交两个 Device 内存范围的比较操作。
 - [axcl.rt.memcpy2d](#axcl.rt.memcpy2d): 同步在 Host 与 Device 内存之间拷贝一个二维矩形。
 - [axcl.rt.memcpy2d_async](#axcl.rt.memcpy2d_async): 向指定 Stream 异步提交 Host 与 Device 内存之间的二维矩形拷贝。
+- [axcl.rt.memcpy_batch](#axcl.rt.memcpy_batch): 通过一次调用在 Host 与 Device 内存之间拷贝多个互相独立的内存段。
+- [axcl.rt.memcpy_batch_async](#axcl.rt.memcpy_batch_async): 向指定 Stream 异步提交一批互相独立的内存拷贝。
 - [axcl.rt.mem_get_address_range](#axcl.rt.mem_get_address_range): 获取 AXCL runtime 管理的分配或外部注册对应的基句柄和大小。
 - [axcl.rt.mem_get_dev_addr](#axcl.rt.mem_get_dev_addr): 从设备内存句柄导出底层设备物理地址和虚拟地址。
 - [axcl.rt.mem_map_dev_addr](#axcl.rt.mem_map_dev_addr): 将外部设备内存注册为临时映射的设备指针。
@@ -130,6 +133,10 @@
 - [axcl.rt.kill_worker](#axcl.rt.kill_worker): 终止并回收 userworker 进程。
 - [axcl.rt.worker_send](#axcl.rt.worker_send): 向 userworker 进程发送一条完整消息。
 - [axcl.rt.worker_recv](#axcl.rt.worker_recv): 从 userworker 进程接收一条完整消息。
+
+- [axcl.rt.ipc_get_event_handle](#axcl.rt.ipc_get_event_handle)：导出 IPC Event 凭证。
+
+- [axcl.rt.ipc_open_event_handle](#axcl.rt.ipc_open_event_handle)：导入同一 Device 上的 IPC Event 凭证。
 
 <br>
 
@@ -584,6 +591,8 @@ axclError axclrtDestroyContext(axclrtContext context);
 #### 2.11.3. 返回值
 
 - `ret`: *int* — 已成功销毁 Context 并释放其设备激活引用。失败。
+
+设备端销毁默认 Stream 或 Context 失败时，返回设备端错误码。若默认 Stream 已销毁而 Context 销毁失败，默认 Stream 不会恢复。
 
 #### 2.11.4. 说明
 
@@ -1519,8 +1528,9 @@ ret = axcl.rt.engine_execute_v2(model_id, context_id, group, io)
 通过 RT 释放。Native 拒绝没有 Device VA 的输出 Token，该错误在
 同步时报告。
 需要配套的支持聚合 IO 的 Worker。
-Native RunAsync 只支持单 group 模型。推理结束前，后续 Stream 命令可能先执行：
-在依赖输出的拷贝前使用 record_event + stream_wait_event，或在 Host 同步。
+Native RunAsync 只支持单 group 模型。同一 Stream 上的其他命令（例如输出拷贝）会在 Device
+上等待此前的推理全部结束；连续的 engine_execute_async_v2 仍可同时在途。其他 Stream 上读取输出的命令
+仍需 record_event + stream_wait_event，Host 读取前仍需等待拷贝完成。
 Event 完成不代表推理成功；需检查 synchronize_stream（默认 Stream 则检查 synchronize_device）。
 如果 Device 无法为该请求获取其 Context 或 Stream（例如资源耗尽），
 请求会被丢弃而不执行，后续同步也不会报告错误。
@@ -1569,7 +1579,7 @@ ret = axcl.rt.engine_execute_async_v2(model_id, context_id, group, io, stream)
 
 ### 2.34. axcl.rt.engine_init
 
-初始化调用线程当前 Context 关联设备上的 Engine。
+已废弃的兼容性空实现；Engine 由设备侧 Worker 自动初始化。
 
 #### 2.34.1. 函数
 
@@ -1589,11 +1599,11 @@ axclError axclrtEngineInit(axclrtEngineVNpuKind npuKind);
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| npu_kind | int | 用于初始化设备 Engine 的 VNPU 模式。 |
+| npu_kind | int | 忽略。设备侧 Worker 会自动以 AXCL_VNPU_DISABLE（0）初始化 Engine。 |
 
 #### 2.34.3. 返回值
 
-- `ret`: *int* — Engine 已成功初始化。失败。
+- `ret`: *int* — 始终返回 AXCL_SUCC。已废弃的兼容性空实现，仅为保持源码和二进制兼容保留；不向 Device 发送请求。
 
 #### 2.34.4. 说明
 
@@ -1652,7 +1662,7 @@ npu_kind, ret = axcl.rt.engine_get_vnpu_kind()
 
 ### 2.36. axcl.rt.engine_finalize
 
-去初始化当前 Context 关联设备上的 Engine。
+已废弃的兼容性空实现；Engine 由设备侧 Worker 自动反初始化。
 
 #### 2.36.1. 函数
 
@@ -1674,7 +1684,7 @@ axclError axclrtEngineFinalize(void);
 
 #### 2.36.3. 返回值
 
-- `ret`: *int* — Engine 已成功去初始化。失败。
+- `ret`: *int* — 始终返回 AXCL_SUCC。已废弃的兼容性空实现，仅为保持源码和二进制兼容保留；不向 Device 发送请求。
 
 #### 2.36.4. 说明
 
@@ -1781,6 +1791,8 @@ model_id, ret = axcl.rt.engine_load_from_mem(model, model_size)
 
 从当前设备的 Engine 卸载模型。
 
+对于 `engine_load_from_host_mem` 加载的模型，Worker 销毁模型句柄后释放 Device 模型缓冲区。如果释放失败，本函数返回错误，但模型 ID 和关联的 Engine Context ID 已失效。
+
 #### 2.39.1. 函数
 
 **Python 调用**
@@ -1803,7 +1815,7 @@ axclError axclrtEngineUnload(uint64_t modelId);
 
 #### 2.39.3. 返回值
 
-- `ret`: *int* — 模型已成功卸载。失败。
+- `ret`: *int* — 模型已成功卸载。失败。请求发出后发生的失败不能确认 Device 是否已卸载模型。
 
 #### 2.39.4. 说明
 
@@ -1845,7 +1857,7 @@ const char * axclrtEngineGetModelCompilerVersion(uint64_t modelId);
 
 #### 2.40.3. 返回值
 
-- `result`: *str* — 成功时返回线程局部、以空字符结尾的版本字符串；失败时返回 NULL。该指针可能被同一线程的后续调用覆盖，调用者不得释放它。
+- `result`: *str* — 成功时返回版本字符串，失败时返回空字符串。可立即调用 `axcl.rt.get_last_error()` 获取错误码。
 
 #### 2.40.4. 说明
 
@@ -1888,7 +1900,7 @@ axclError axclrtEngineSetAffinity(uint64_t modelId, axclrtEngineSet set);
 
 #### 2.41.3. 返回值
 
-- `ret`: *int* — 亲和性已成功设置。失败。
+- `ret`: *int* — 亲和性已成功设置。失败。请求发出后发生的失败不能确认 Device 上的亲和性是否已改变。
 
 #### 2.41.4. 说明
 
@@ -2194,7 +2206,7 @@ axclError axclrtEngineGetModelType(const char *modelPath, axclrtEngineModelKind 
 
 #### 2.48.3. 返回值
 
-- `model_type`: *int* — 接收模型类型。
+- `model_type`: *int* — 接收模型类型。AX8860 支持单核（0）和双核（1）模型。
 - `ret`: *int* — 已成功返回模型类型。失败。
 
 #### 2.48.4. 说明
@@ -2238,7 +2250,7 @@ axclError axclrtEngineGetModelTypeFromMem(const void *model, uint64_t modelSize,
 
 #### 2.49.3. 返回值
 
-- `model_type`: *int* — 接收模型类型。
+- `model_type`: *int* — 接收模型类型。AX8860 支持单核（0）和双核（1）模型。
 - `ret`: *int* — 已成功返回模型类型。失败。
 
 #### 2.49.4. 说明
@@ -2281,7 +2293,7 @@ axclError axclrtEngineGetModelTypeFromModelId(uint64_t modelId, axclrtEngineMode
 
 #### 2.50.3. 返回值
 
-- `model_type`: *int* — 接收模型类型。
+- `model_type`: *int* — 接收模型类型。AX8860 支持单核（0）和双核（1）模型。
 - `ret`: *int* — 已成功返回模型类型。失败。
 
 #### 2.50.4. 说明
@@ -2301,6 +2313,8 @@ model_type, ret = axcl.rt.engine_get_model_type_from_model_id(model_id)
 ### 2.51. axcl.rt.engine_get_io_info
 
 创建 Host 端元数据对象，用于描述已加载模型的输入和输出。
+
+Worker 会拒绝无法编码的张量元数据，例如维度超过 8 的 shape。
 
 #### 2.51.1. 函数
 
@@ -2452,7 +2466,7 @@ uint32_t axclrtEngineGetNumInputs(axclrtEngineIOInfo ioInfo);
 
 #### 2.54.3. 返回值
 
-- `ret`: *int* — 输入数量。如果 `io_info` 为 None，返回值为编码后的错误值，且 axclrtGetLastError 会报告该失败。
+- `ret`: *int* — 输入数量。失败时返回 0。请立即调用 `axcl.rt.get_last_error()` 区分正常的 0 与失败。
 
 #### 2.54.4. 说明
 
@@ -2494,7 +2508,7 @@ uint32_t axclrtEngineGetNumOutputs(axclrtEngineIOInfo ioInfo);
 
 #### 2.55.3. 返回值
 
-- `ret`: *int* — 输出数量。如果 `io_info` 为 None，返回值为编码后的错误值，且 axclrtGetLastError 会报告该失败。
+- `ret`: *int* — 输出数量。失败时返回 0。请立即调用 `axcl.rt.get_last_error()` 区分正常的 0 与失败。
 
 #### 2.55.4. 说明
 
@@ -2538,7 +2552,7 @@ uint64_t axclrtEngineGetInputSizeByIndex(axclrtEngineIOInfo ioInfo, uint32_t gro
 
 #### 2.56.3. 返回值
 
-- `ret`: *int* — 所需大小，单位为字节。失败时返回编码后的错误值，并设置最近一次错误。
+- `ret`: *int* — 所需大小，单位为字节。失败时返回 0。请立即调用 `axcl.rt.get_last_error()` 区分正常的 0 与失败。
 
 #### 2.56.4. 说明
 
@@ -2582,7 +2596,7 @@ uint64_t axclrtEngineGetOutputSizeByIndex(axclrtEngineIOInfo ioInfo, uint32_t gr
 
 #### 2.57.3. 返回值
 
-- `ret`: *int* — 所需大小，单位为字节。失败时返回编码后的错误值，并设置最近一次错误。
+- `ret`: *int* — 所需大小，单位为字节。失败时返回 0。请立即调用 `axcl.rt.get_last_error()` 区分正常的 0 与失败。
 
 #### 2.57.4. 说明
 
@@ -2830,7 +2844,7 @@ type, ret = axcl.rt.engine_get_input_data_type(io_info, index)
 **C++ 原型**
 
 ```cpp
-axclError axclrtEngineGetInputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, axclrtEngineDataType *type);
+axclError axclrtEngineGetInputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, AX_ENGINE_DATA_TYPE_T *type);
 ```
 
 #### 2.63.2. 参数
@@ -2874,7 +2888,7 @@ type, ret = axcl.rt.engine_get_output_data_type(io_info, index)
 **C++ 原型**
 
 ```cpp
-axclError axclrtEngineGetOutputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, axclrtEngineDataType *type);
+axclError axclrtEngineGetOutputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, AX_ENGINE_DATA_TYPE_T *type);
 ```
 
 #### 2.64.2. 参数
@@ -3146,7 +3160,7 @@ axclError axclrtEngineSetInputBufferByIndex(axclrtEngineIO io, uint32_t index, c
 | io | int &#124; None | 有效的 IO 绑定句柄。 |
 | index | int | 输入索引，从 0 开始。 |
 | data_buffer | int &#124; None | 要绑定的 Device 内存句柄。 |
-| size | int | 绑定缓冲区的大小，单位为字节。必须大于 0。 |
+| size | int | 绑定缓冲区的大小，单位为字节，必须大于 0。 |
 
 #### 2.70.3. 返回值
 
@@ -3191,7 +3205,7 @@ axclError axclrtEngineSetOutputBufferByIndex(axclrtEngineIO io, uint32_t index, 
 | io | int &#124; None | 有效的 IO 绑定句柄。 |
 | index | int | 输出索引，从 0 开始。 |
 | data_buffer | int &#124; None | 要绑定的 Device 内存句柄。 |
-| size | int | 绑定缓冲区的大小，单位为字节。必须大于 0。 |
+| size | int | 绑定缓冲区的大小，单位为字节，必须大于 0。 |
 
 #### 2.71.3. 返回值
 
@@ -3236,7 +3250,7 @@ axclError axclrtEngineSetInputBufferByName(axclrtEngineIO io, const char *name, 
 | io | int &#124; None | 有效的 IO 绑定句柄。 |
 | name | str &#124; bytes &#124; None | 输入张量名称。 |
 | data_buffer | int &#124; None | 要绑定的 Device 内存句柄。 |
-| size | int | 绑定缓冲区的大小，单位为字节。必须大于 0。 |
+| size | int | 绑定缓冲区的大小，单位为字节，必须大于 0。 |
 
 #### 2.72.3. 返回值
 
@@ -3281,7 +3295,7 @@ axclError axclrtEngineSetOutputBufferByName(axclrtEngineIO io, const char *name,
 | io | int &#124; None | 有效的 IO 绑定句柄。 |
 | name | str &#124; bytes &#124; None | 输出张量名称。 |
 | data_buffer | int &#124; None | 要绑定的 Device 内存句柄。 |
-| size | int | 绑定缓冲区的大小，单位为字节。必须大于 0。 |
+| size | int | 绑定缓冲区的大小，单位为字节，必须大于 0。 |
 
 #### 2.73.3. 返回值
 
@@ -3550,8 +3564,8 @@ axclError axclrtEngineCreateContext(uint64_t modelId, uint64_t *contextId);
 
 #### 2.79.3. 返回值
 
-- `context_id`: *int* — 接收创建的 Engine Context ID。
-- `ret`: *int* — Engine Context 已成功创建。失败。
+- `context_id`: *int* — 成功时返回非零的 Engine Context ID。
+- `ret`: *int* — Engine Context 已成功创建。失败。请求发出后发生的失败不能确认 Device 是否已创建 Context。
 
 #### 2.79.4. 说明
 
@@ -3570,6 +3584,8 @@ context_id, ret = axcl.rt.engine_create_context(model_id)
 ### 2.80. axcl.rt.engine_execute
 
 在当前 runtime Context 的默认 Stream 上同步执行模型推理。
+
+通过 `axcl.rt.mem_map_dev_addr` 登记的缓冲区，在通过 Host 对物理地址、登记范围和设备归属的检查后，可以绑定为输入或输出。登记句柄和底层内存必须保持有效，直到函数返回。迁移到 [axcl.rt.engine_execute_v2](#axcl.rt.engine_execute_v2) 或 [axcl.rt.engine_execute_async_v2](#axcl.rt.engine_execute_async_v2) 时，请使用 Runtime 分配或通过 IPC 导入的缓冲区。由于外部登记的缓冲区缓存属性未知，两个 V2 接口都会在 Host 侧拒绝这类句柄。
 
 #### 2.80.1. 函数
 
@@ -3851,7 +3867,7 @@ axclError axclrtStreamWaitEventWithTimeout(axclrtStream stream, axclrtEvent even
 |---|---|---|
 | stream | int &#124; None | 等待 Event 的 Stream。 |
 | event | int &#124; None | 要等待的 Event。 |
-| timeout | int | 超时时间，单位为毫秒。-1 表示无限等待。 |
+| timeout | int | 超时时间，单位为毫秒。取值小于或等于 0（例如 -1）时不设置等待超时，表示无限期等待；提交等待点不会阻塞调用线程。 |
 
 #### 2.86.3. 返回值
 
@@ -3936,7 +3952,7 @@ axclError axclrtSynchronizeEventWithTimeout(axclrtEvent event, int32_t timeout);
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | event | int &#124; None | 要等待的 Event。 |
-| timeout | int | 超时时间，单位为毫秒。-1 表示无限等待。 |
+| timeout | int | 超时时间，单位为毫秒。负数（例如 -1）表示无限期等待；为 0 时仅查询一次 Event 状态，不等待 Event 完成。 |
 
 #### 2.88.3. 返回值
 
@@ -3978,7 +3994,7 @@ axclError axclrtCreateEventWithFlags(axclrtEvent *event, uint32_t flags);
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| flags | int | 标志参数。 |
+| flags | int | `axcl.AXCL_EVENT_DEFAULT`、`axcl.AXCL_EVENT_DISABLE_TIMING` 或 `axcl.AXCL_EVENT_IPC`。`AXCL_EVENT_IPC` 支持同一 Device 上跨进程同步并禁用计时；生产者/消费者示例参见 `axcl.sample.ipcevent`。 |
 
 #### 2.89.3. 返回值
 
@@ -4871,15 +4887,21 @@ axclError axclrtMemcpy2d(void *dstPtr, size_t dpitch, const void *srcPtr, size_t
 
 - `ret`: *int* — 拷贝已成功完成。失败。
 
-.. note::
-
-    - 地址参数传入整数，不接受 Python 缓冲区对象。调用方需保证内存在调用返回前一直有效。
-    - 在非 DMA coherent 的设备上，把 Device 数据拷贝到普通 Host 内存时，需要使用 `axcl.rt.malloc_host`
-      分配的内存，除非两端 pitch 都等于 `width`，或 `height` 为 1。
-
 #### 2.109.4. 说明
 
 返回类型：`int`。
+
+:::{note}
+- 调用方必须在调用前检查`dpitch`、`spitch`、`width` 和 `height`：各值必须在 C `size_t` 的取值范围
+  `0 <= value <= 2**(8 * ctypes.sizeof(ctypes.c_size_t)) - 1` 内（64 位 Host 上限为 `2**64 - 1`），
+  并同时满足上述参数各自更严格的限制。
+- Python 绑定不检查该整数范围。ctypes 可能在调用 C 接口前将负数或超范围整数截断，
+  因此非法输入仍可能修改目标内存并返回成功；成功返回不代表原始 Python 整数合法。
+  构造 ctypes 标量或数组前也必须检查原始值，因为构造时就可能发生截断。
+- 地址参数传入整数，不接受 Python 缓冲区对象。调用方需保证内存在调用返回前一直有效。
+- 在非 DMA coherent 的设备上，把 Device 数据拷贝到普通 Host 内存时，需要使用 `axcl.rt.malloc_host`
+  分配的内存，除非两端 pitch 都等于 `width`，或 `height` 为 1。
+:::
 
 #### 2.109.5. 示例
 
@@ -4926,14 +4948,20 @@ axclError axclrtMemcpy2dAsync(void *dstPtr, size_t dpitch, const void *srcPtr, s
 
 - `ret`: *int* — 拷贝已成功提交。失败。
 
-.. note::
-
-    - 成功返回只表示拷贝已提交。执行时产生的错误由 `stream` 上的下一次 `axcl.rt.synchronize_stream` 返回。
-    - 同步 `stream` 之前，两端内存必须保持有效，且不能访问 Host 端范围。
-
 #### 2.110.4. 说明
 
 返回类型：`int`。
+
+:::{note}
+- 调用方必须在调用前检查`dpitch`、`spitch`、`width` 和 `height`：各值必须在 C `size_t` 的取值范围
+  `0 <= value <= 2**(8 * ctypes.sizeof(ctypes.c_size_t)) - 1` 内（64 位 Host 上限为 `2**64 - 1`），
+  并同时满足上述参数各自更严格的限制。
+- Python 绑定不检查该整数范围。ctypes 可能在调用 C 接口前将负数或超范围整数截断，
+  因此非法输入仍可能修改目标内存并返回成功；成功返回不代表原始 Python 整数合法。
+  构造 ctypes 标量或数组前也必须检查原始值，因为构造时就可能发生截断。
+- 成功返回只表示拷贝已提交。执行时产生的错误由 `stream` 上的下一次 `axcl.rt.synchronize_stream` 返回。
+- 同步 `stream` 之前，两端内存必须保持有效，且不能访问 Host 端范围。
+:::
 
 #### 2.110.5. 示例
 
@@ -4944,13 +4972,149 @@ ret = axcl.rt.synchronize_stream(stream)
 
 <br>
 
+<a id="axcl.rt.memcpy_batch"></a>
+
+### 2.111. axcl.rt.memcpy_batch
+
+通过一次调用在 Host 与 Device 内存之间拷贝多个互相独立的内存段。
+
+#### 2.111.1. 函数
+
+**Python 调用**
+
+```python
+ret = axcl.rt.memcpy_batch(dsts, srcs, sizes, num_batches, attrs, attrs_indexes, num_attrs)
+```
+
+**C++ 原型**
+
+```cpp
+axclError axclrtMemcpyBatch(void **dsts, void **srcs, size_t *sizes, size_t numBatches, axclrtMemcpyBatchAttr *attrs, size_t *attrsIndexes, size_t numAttrs);
+```
+
+#### 2.111.2. 参数
+
+| 名称 | 类型 | 说明 |
+|---|---|---|
+| dsts | Unannotated | `num_batches` 个目标地址：列表、ctypes 数组，或其地址。 |
+| srcs | Unannotated | `num_batches` 个源地址：列表、ctypes 数组，或其地址。 |
+| sizes | Unannotated | `num_batches` 个字节数。某一项为 0 表示完全跳过该段。 |
+| num_batches | int | 分段数，取值范围 1 ~ 256。 |
+| attrs | Unannotated | `num_attrs` 条内存位置声明，每条是 `axclrtMemcpyBatchAttr` 或 dict。 |
+| attrs_indexes | Unannotated | `num_attrs` 个分段下标。第一个必须为 0，各项必须严格递增，最后一个必须小于 `num_batches`。 |
+| num_attrs | int | `attrs` 与 `attrs_indexes` 的项数，取值范围 1 ~ `num_batches`。 |
+
+#### 2.111.3. 返回值
+
+- `ret`: *int* — 0 表示成功，其他值为失败码。
+
+#### 2.111.4. 说明
+
+返回类型：`int`。
+
+:::{note}
+- 调用方必须在调用前检查`num_batches`、`num_attrs`，以及 `sizes` 和 `attrs_indexes` 的每个元素：各值必须在 C `size_t` 的取值范围
+  `0 <= value <= 2**(8 * ctypes.sizeof(ctypes.c_size_t)) - 1` 内（64 位 Host 上限为 `2**64 - 1`），
+  并同时满足上述参数各自更严格的限制。
+- Python 绑定不检查该整数范围。ctypes 可能在调用 C 接口前将负数或超范围整数截断，
+  因此非法输入仍可能修改目标内存并返回成功；成功返回不代表原始 Python 整数合法。
+  构造 ctypes 标量或数组前也必须检查原始值，因为构造时就可能发生截断。
+- 整批只能是一个方向，并且每一段的 Device 端内存都必须属于调用线程当前 Context 所属的 Device。
+- 当前版本不支持 Host to Host 和 Device to Device 拷贝。
+- 声明的内存位置类型必须与指针的实际来源一致，以下三种类型不能混用：
+
+  - `AXCL_MEM_LOCATION_TYPE_HOST`：由 `axcl.rt.malloc_host` 分配的内存。
+  - `AXCL_MEM_LOCATION_TYPE_UNREGISTERED`：普通内存。
+  - `AXCL_MEM_LOCATION_TYPE_DEVICE`：由 `axcl.rt.malloc` 或 `axcl.rt.malloc_cached` 分配的内存。
+
+  不确定指针类型时，使用 `axcl.rt.pointer_get_attributes` 查询。
+- 各分段可以并发、乱序执行，因此任意两段的目标范围不能重叠，目标范围也不能与任何源范围重叠。
+- 失败时两端内存的内容都是未定义的：一批拷贝可能中途停止，因此须把整批作为一个整体重试或放弃。
+:::
+
+#### 2.111.5. 示例
+
+```python
+attr = {"dst_loc": {"type": AXCL_MEM_LOCATION_TYPE_DEVICE, "id": 0},
+        "src_loc": {"type": AXCL_MEM_LOCATION_TYPE_HOST, "id": -1}}
+ret = axcl.rt.memcpy_batch([dev0, dev1], [host0, host1], [4096, 4096], 2, [attr], [0], 1)
+```
+
+<br>
+
+<a id="axcl.rt.memcpy_batch_async"></a>
+
+### 2.112. axcl.rt.memcpy_batch_async
+
+向指定 Stream 异步提交一批互相独立的内存拷贝。
+
+绑定不会保留任何内存。每一段的两端内存范围都必须保持有效，直到 `axcl.rt.synchronize_stream(stream)` 成功返回。
+
+#### 2.112.1. 函数
+
+**Python 调用**
+
+```python
+ret = axcl.rt.memcpy_batch_async(dsts, srcs, sizes, num_batches, attrs, attrs_indexes, num_attrs, stream)
+```
+
+**C++ 原型**
+
+```cpp
+axclError axclrtMemcpyBatchAsync(void **dsts, void **srcs, size_t *sizes, size_t numBatches, axclrtMemcpyBatchAttr *attrs, size_t *attrsIndexes, size_t numAttrs, axclrtStream stream);
+```
+
+#### 2.112.2. 参数
+
+| 名称 | 类型 | 说明 |
+|---|---|---|
+| dsts | Unannotated | `num_batches` 个目标地址：列表、ctypes 数组，或其地址。 |
+| srcs | Unannotated | `num_batches` 个源地址：列表、ctypes 数组，或其地址。 |
+| sizes | Unannotated | `num_batches` 个字节数。某一项为 0 表示完全跳过该段。 |
+| num_batches | int | 分段数，取值范围 1 ~ 256。 |
+| attrs | Unannotated | `num_attrs` 条内存位置声明，每条是 `axclrtMemcpyBatchAttr` 或 dict。 |
+| attrs_indexes | Unannotated | `num_attrs` 个分段下标，下标相对上述未经修改的数组。 |
+| num_attrs | int | `attrs` 与 `attrs_indexes` 的项数，取值范围 1 ~ `num_batches`。 |
+| stream | int &#124; None | 接收这批拷贝的 Stream。除每个 size 都为 0 的情况外，不能为 0。 |
+
+#### 2.112.3. 返回值
+
+- `ret`: *int* — 0 表示已提交，其他值为失败码。
+
+#### 2.112.4. 说明
+
+返回类型：`int`。
+
+:::{note}
+- 调用方必须在调用前检查`num_batches`、`num_attrs`，以及 `sizes` 和 `attrs_indexes` 的每个元素：各值必须在 C `size_t` 的取值范围
+  `0 <= value <= 2**(8 * ctypes.sizeof(ctypes.c_size_t)) - 1` 内（64 位 Host 上限为 `2**64 - 1`），
+  并同时满足上述参数各自更严格的限制。
+- Python 绑定不检查该整数范围。ctypes 可能在调用 C 接口前将负数或超范围整数截断，
+  因此非法输入仍可能修改目标内存并返回成功；成功返回不代表原始 Python 整数合法。
+  构造 ctypes 标量或数组前也必须检查原始值，因为构造时就可能发生截断。
+- 成功返回只表示这批拷贝已提交。执行时产生的错误由下一次 `axcl.rt.synchronize_stream(stream)` 返回。
+- 每一段的 Device 端内存必须属于 `stream` 所关联的 Device，而不是当前 Context 所属的 Device。
+- 失败返回也不表示这批拷贝尚未提交：请求可能已经到达 Device，拷贝仍可能执行。
+- 在 Stream 同步之前，每一段的两端内存范围都必须保持有效，且不能访问 Host 端范围，与成功返回时相同。
+- `axcl.rt.memcpy_batch` 的其他所有限制也适用于本接口。
+:::
+
+#### 2.112.5. 示例
+
+```python
+ret = axcl.rt.memcpy_batch_async([dev0, dev1], [host0, host1], [4096, 4096], 2, [attr], [0], 1, stream)
+ret = axcl.rt.synchronize_stream(stream)
+```
+
+<br>
+
 <a id="axcl.rt.mem_get_address_range"></a>
 
-### 2.111. axcl.rt.mem_get_address_range
+### 2.113. axcl.rt.mem_get_address_range
 
 获取 AXCL runtime 管理的分配或外部注册对应的基句柄和大小。
 
-#### 2.111.1. 函数
+#### 2.113.1. 函数
 
 **Python 调用**
 
@@ -4964,23 +5128,23 @@ base, size, ret = axcl.rt.mem_get_address_range(ptr)
 axclError axclrtMemGetAddressRange(void *ptr, void **base, size_t *size);
 ```
 
-#### 2.111.2. 参数
+#### 2.113.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | ptr | int &#124; None | 分配或注册的起始位置或内部任意字节的地址。 |
 
-#### 2.111.3. 返回值
+#### 2.113.3. 返回值
 
 - `base`: *int* — 接收其基句柄。
 - `size`: *int* — 接收其总分配或注册大小，单位为字节。
 - `ret`: *int* — 已成功返回基地址和大小。失败。
 
-#### 2.111.4. 说明
+#### 2.113.4. 说明
 
 返回类型：`tuple[int, int, int]`。
 
-#### 2.111.5. 示例
+#### 2.113.5. 示例
 
 ```python
 base, size, ret = axcl.rt.mem_get_address_range(ptr)
@@ -4990,11 +5154,11 @@ base, size, ret = axcl.rt.mem_get_address_range(ptr)
 
 <a id="axcl.rt.mem_get_dev_addr"></a>
 
-### 2.112. axcl.rt.mem_get_dev_addr
+### 2.114. axcl.rt.mem_get_dev_addr
 
 从设备内存句柄导出底层设备物理地址和虚拟地址。
 
-#### 2.112.1. 函数
+#### 2.114.1. 函数
 
 **Python 调用**
 
@@ -5008,23 +5172,23 @@ desc, ret = axcl.rt.mem_get_dev_addr(dev_ptr, access_size)
 axclError axclrtMemGetDevAddr(const void *devPtr, uint64_t access_size, axclrtDevMemDesc *desc);
 ```
 
-#### 2.112.2. 参数
+#### 2.114.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | dev_ptr | int &#124; None | 由 AXCL runtime 管理的有效设备内存句柄（基句柄或内部切片）。 |
 | access_size | int | 预期访问的字节跨度。为 0 时导出剩余切片长度。不得超过从 `dev_ptr` 到其分配或注册末尾的字节数。默认值：`0`。 |
 
-#### 2.112.3. 返回值
+#### 2.114.3. 返回值
 
 - `desc`: *dict* — 接收物理/虚拟地址描述符。
 - `ret`: *int* — 已成功返回设备地址。失败。
 
-#### 2.112.4. 说明
+#### 2.114.4. 说明
 
 返回类型：`tuple[dict, int]`。
 
-#### 2.112.5. 示例
+#### 2.114.5. 示例
 
 ```python
 desc, ret = axcl.rt.mem_get_dev_addr(dev_ptr, access_size)
@@ -5034,11 +5198,11 @@ desc, ret = axcl.rt.mem_get_dev_addr(dev_ptr, access_size)
 
 <a id="axcl.rt.mem_map_dev_addr"></a>
 
-### 2.113. axcl.rt.mem_map_dev_addr
+### 2.115. axcl.rt.mem_map_dev_addr
 
 将外部设备内存注册为临时映射的设备指针。
 
-#### 2.113.1. 函数
+#### 2.115.1. 函数
 
 **Python 调用**
 
@@ -5052,22 +5216,22 @@ dev_ptr, ret = axcl.rt.mem_map_dev_addr(desc)
 axclError axclrtMemMapDevAddr(const axclrtDevMemDesc *desc, void **devPtr);
 ```
 
-#### 2.113.2. 参数
+#### 2.115.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | desc | dict &#124; None | 描述该区间 Device PA、可选 Native Device VA、大小和设备 ID 的描述符。不得为 None。`size` 和 `device_pa` 必须非零，`flags` 必须为 0，`device_id` 必须标识调用进程中已激活的设备。 |
 
-#### 2.113.3. 返回值
+#### 2.115.3. 返回值
 
 - `dev_ptr`: *int* — 接收此注册的基句柄，其偏移 0 对应 `device_pa`。将该值原样传给 axclrtMemUnmapDevAddr。
 - `ret`: *int* — 已成功注册外部设备内存。失败。
 
-#### 2.113.4. 说明
+#### 2.115.4. 说明
 
 返回类型：`tuple[int, int]`。
 
-#### 2.113.5. 示例
+#### 2.115.5. 示例
 
 ```python
 dev_ptr, ret = axcl.rt.mem_map_dev_addr(desc)
@@ -5077,11 +5241,11 @@ dev_ptr, ret = axcl.rt.mem_map_dev_addr(desc)
 
 <a id="axcl.rt.mem_unmap_dev_addr"></a>
 
-### 2.114. axcl.rt.mem_unmap_dev_addr
+### 2.116. axcl.rt.mem_unmap_dev_addr
 
 注销通过 axclrtMemMapDevAddr 注册的外部设备内存。
 
-#### 2.114.1. 函数
+#### 2.116.1. 函数
 
 **Python 调用**
 
@@ -5095,21 +5259,21 @@ ret = axcl.rt.mem_unmap_dev_addr(dev_ptr)
 axclError axclrtMemUnmapDevAddr(void *devPtr);
 ```
 
-#### 2.114.2. 参数
+#### 2.116.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | dev_ptr | int &#124; None | axclrtMemMapDevAddr 返回的设备基指针。不得为 None。 |
 
-#### 2.114.3. 返回值
+#### 2.116.3. 返回值
 
 - `ret`: *int* — 已成功注销外部设备内存。失败。
 
-#### 2.114.4. 说明
+#### 2.116.4. 说明
 
 返回类型：`int`。
 
-#### 2.114.5. 示例
+#### 2.116.5. 示例
 
 ```python
 ret = axcl.rt.mem_unmap_dev_addr(dev_ptr)
@@ -5119,11 +5283,11 @@ ret = axcl.rt.mem_unmap_dev_addr(dev_ptr)
 
 <a id="axcl.rt.ipc_mem_get_export_key"></a>
 
-### 2.115. axcl.rt.ipc_mem_get_export_key
+### 2.117. axcl.rt.ipc_mem_get_export_key
 
 为设备内存分配导出 IPC 内存共享密钥。
 
-#### 2.115.1. 函数
+#### 2.117.1. 函数
 
 **Python 调用**
 
@@ -5137,7 +5301,7 @@ key, ret = axcl.rt.ipc_mem_get_export_key(dev_ptr, len, flags)
 axclError axclrtIpcMemGetExportKey(void *devPtr, char *key, size_t len, uint32_t flags);
 ```
 
-#### 2.115.2. 参数
+#### 2.117.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
@@ -5145,16 +5309,16 @@ axclError axclrtIpcMemGetExportKey(void *devPtr, char *key, size_t len, uint32_t
 | len | int | 密钥缓冲区长度，单位为字节，必须正好为 AXCL_IPC_KEY_MAX_LEN。默认值：`65`。 |
 | flags | int | 导出标志。必须为 AXCL_IPC_EXPORT_FLAG_DEFAULT 或 AXCL_IPC_EXPORT_FLAG_DISABLE_PID_VALIDATION。默认值：`0`。 |
 
-#### 2.115.3. 返回值
+#### 2.117.3. 返回值
 
 - `key`: *str* — 导出的 IPC 密钥字符串。
 - `ret`: *int* — 设备内存已导出，并已返回其 IPC 密钥。失败。
 
-#### 2.115.4. 说明
+#### 2.117.4. 说明
 
 返回类型：`tuple[str, int]`。
 
-#### 2.115.5. 示例
+#### 2.117.5. 示例
 
 ```python
 key, ret = axcl.rt.ipc_mem_get_export_key(dev_ptr, len, flags)
@@ -5164,11 +5328,11 @@ key, ret = axcl.rt.ipc_mem_get_export_key(dev_ptr, len, flags)
 
 <a id="axcl.rt.ipc_mem_set_import_pid"></a>
 
-### 2.116. axcl.rt.ipc_mem_set_import_pid
+### 2.118. axcl.rt.ipc_mem_set_import_pid
 
 为导出的 IPC 内存密钥设置目标 TGID 白名单。
 
-#### 2.116.1. 函数
+#### 2.118.1. 函数
 
 **Python 调用**
 
@@ -5182,37 +5346,37 @@ ret = axcl.rt.ipc_mem_set_import_pid(key, tgid_list, num)
 axclError axclrtIpcMemSetImportPid(const char *key, const int32_t *tgid_list, uint32_t num);
 ```
 
-#### 2.116.2. 参数
+#### 2.118.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | key | str &#124; bytes &#124; None | axclrtIpcMemGetExportKey 返回的以空字符结尾的 IPC 密钥字符串。不得为 None。 |
-| tgid_list | int | 目标进程 Host TGID（原始 TGID）数组。 |
+| tgid_list | list[int] &#124; tuple[int, ...] &#124; Array[c_int32] &#124; int &#124; None | 目标进程 Host TGID（原始 TGID）数组：可传 `list[int]` / `tuple[int, ...]`、`c_int32` ctypes 数组，或原始 C 缓冲区地址（`int`，请勿直接传单个 PID 整数）。 |
 | num | int | `tgid_list` 中目标 Host TGID 的数量（1 <= num <= AXCL_IPC_MAX_TARGETS）。 |
 
-#### 2.116.3. 返回值
+#### 2.118.3. 返回值
 
 - `ret`: *int* — 已成功为 `key` 设置导入白名单。失败。
 
-#### 2.116.4. 说明
+#### 2.118.4. 说明
 
 返回类型：`int`。
 
-#### 2.116.5. 示例
+#### 2.118.5. 示例
 
 ```python
-ret = axcl.rt.ipc_mem_set_import_pid(key, tgid_list, num)
+ret = axcl.rt.ipc_mem_set_import_pid(key, [tgid], 1)
 ```
 
 <br>
 
 <a id="axcl.rt.ipc_mem_import_by_key"></a>
 
-### 2.117. axcl.rt.ipc_mem_import_by_key
+### 2.119. axcl.rt.ipc_mem_import_by_key
 
 通过密钥将 IPC 内存句柄导入调用进程。
 
-#### 2.117.1. 函数
+#### 2.119.1. 函数
 
 **Python 调用**
 
@@ -5226,22 +5390,22 @@ dev_ptr, ret = axcl.rt.ipc_mem_import_by_key(key)
 axclError axclrtIpcMemImportByKey(void **devPtr, const char *key);
 ```
 
-#### 2.117.2. 参数
+#### 2.119.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | key | str &#124; bytes &#124; None | axclrtIpcMemGetExportKey 返回的以空字符结尾的 IPC 密钥字符串。不得为 None。 |
 
-#### 2.117.3. 返回值
+#### 2.119.3. 返回值
 
 - `dev_ptr`: *int* — 接收调用者地址空间中导入的设备内存句柄。
 - `ret`: *int* — 已导入共享设备内存并返回其句柄。失败。
 
-#### 2.117.4. 说明
+#### 2.119.4. 说明
 
 返回类型：`tuple[int, int]`。
 
-#### 2.117.5. 示例
+#### 2.119.5. 示例
 
 ```python
 dev_ptr, ret = axcl.rt.ipc_mem_import_by_key(key)
@@ -5251,11 +5415,11 @@ dev_ptr, ret = axcl.rt.ipc_mem_import_by_key(key)
 
 <a id="axcl.rt.ipc_mem_close"></a>
 
-### 2.118. axcl.rt.ipc_mem_close
+### 2.120. axcl.rt.ipc_mem_close
 
 关闭进程间共享内存密钥。
 
-#### 2.118.1. 函数
+#### 2.120.1. 函数
 
 **Python 调用**
 
@@ -5269,21 +5433,21 @@ ret = axcl.rt.ipc_mem_close(key)
 axclError axclrtIpcMemClose(const char *key);
 ```
 
-#### 2.118.2. 参数
+#### 2.120.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | key | str &#124; bytes &#124; None | 以空字符结尾的 IPC 密钥字符串。不得为 None。 |
 
-#### 2.118.3. 返回值
+#### 2.120.3. 返回值
 
 - `ret`: *int* — 已成功释放调用进程为 `key` 持有的 IPC 引用。失败。
 
-#### 2.118.4. 说明
+#### 2.120.4. 说明
 
 返回类型：`int`。
 
-#### 2.118.5. 示例
+#### 2.120.5. 示例
 
 ```python
 ret = axcl.rt.ipc_mem_close(key)
@@ -5293,11 +5457,11 @@ ret = axcl.rt.ipc_mem_close(key)
 
 <a id="axcl.rt.create_stream"></a>
 
-### 2.119. axcl.rt.create_stream
+### 2.121. axcl.rt.create_stream
 
 创建 Stream。
 
-#### 2.119.1. 函数
+#### 2.121.1. 函数
 
 **Python 调用**
 
@@ -5311,20 +5475,20 @@ stream, ret = axcl.rt.create_stream()
 axclError axclrtCreateStream(axclrtStream *stream);
 ```
 
-#### 2.119.2. 参数
+#### 2.121.2. 参数
 
 不适用
 
-#### 2.119.3. 返回值
+#### 2.121.3. 返回值
 
 - `stream`: *int* — 成功时接收创建的 Stream 句柄。
 - `ret`: *int* — Stream 已成功创建。失败。
 
-#### 2.119.4. 说明
+#### 2.121.4. 说明
 
 返回类型：`tuple[int, int]`。
 
-#### 2.119.5. 示例
+#### 2.121.5. 示例
 
 ```python
 stream, ret = axcl.rt.create_stream()
@@ -5334,11 +5498,11 @@ stream, ret = axcl.rt.create_stream()
 
 <a id="axcl.rt.destroy_stream"></a>
 
-### 2.120. axcl.rt.destroy_stream
+### 2.122. axcl.rt.destroy_stream
 
 销毁由 axclrtCreateStream 创建的 Stream。
 
-#### 2.120.1. 函数
+#### 2.122.1. 函数
 
 **Python 调用**
 
@@ -5352,21 +5516,23 @@ ret = axcl.rt.destroy_stream(stream)
 axclError axclrtDestroyStream(axclrtStream stream);
 ```
 
-#### 2.120.2. 参数
+#### 2.122.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | stream | int &#124; None | axclrtCreateStream 返回的 Stream 句柄。 |
 
-#### 2.120.3. 返回值
+#### 2.122.3. 返回值
 
 - `ret`: *int* — Stream 已成功同步并销毁。失败。
 
-#### 2.120.4. 说明
+设备端销毁 Stream 失败时，返回设备端错误码。
+
+#### 2.122.4. 说明
 
 返回类型：`int`。
 
-#### 2.120.5. 示例
+#### 2.122.5. 示例
 
 ```python
 ret = axcl.rt.destroy_stream(stream)
@@ -5376,11 +5542,11 @@ ret = axcl.rt.destroy_stream(stream)
 
 <a id="axcl.rt.destroy_stream_force"></a>
 
-### 2.121. axcl.rt.destroy_stream_force
+### 2.123. axcl.rt.destroy_stream_force
 
 立即销毁 Stream，不等待已提交任务完成。
 
-#### 2.121.1. 函数
+#### 2.123.1. 函数
 
 **Python 调用**
 
@@ -5394,21 +5560,23 @@ ret = axcl.rt.destroy_stream_force(stream)
 axclError axclrtDestroyStreamForce(axclrtStream stream);
 ```
 
-#### 2.121.2. 参数
+#### 2.123.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | stream | int &#124; None | axclrtCreateStream 返回的 Stream 句柄。 |
 
-#### 2.121.3. 返回值
+#### 2.123.3. 返回值
 
 - `ret`: *int* — Stream 已成功销毁。失败。
 
-#### 2.121.4. 说明
+设备端销毁 Stream 失败时，返回设备端错误码。
+
+#### 2.123.4. 说明
 
 返回类型：`int`。
 
-#### 2.121.5. 示例
+#### 2.123.5. 示例
 
 ```python
 ret = axcl.rt.destroy_stream_force(stream)
@@ -5418,11 +5586,11 @@ ret = axcl.rt.destroy_stream_force(stream)
 
 <a id="axcl.rt.stream_query"></a>
 
-### 2.122. axcl.rt.stream_query
+### 2.124. axcl.rt.stream_query
 
 查询指定 Stream 是否有未完成的任务。
 
-#### 2.122.1. 函数
+#### 2.124.1. 函数
 
 **Python 调用**
 
@@ -5436,22 +5604,22 @@ status, ret = axcl.rt.stream_query(stream)
 axclError axclrtStreamQuery(axclrtStream stream, axclrtStreamStatus *status);
 ```
 
-#### 2.122.2. 参数
+#### 2.124.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | stream | int &#124; None | axclrtCreateStream 返回的 Stream 句柄。 |
 
-#### 2.122.3. 返回值
+#### 2.124.3. 返回值
 
 - `status`: *int* — 成功时接收 Stream 的任务完成状态。
 - `ret`: *int* — 已成功返回 Stream 的任务完成状态。失败。
 
-#### 2.122.4. 说明
+#### 2.124.4. 说明
 
 返回类型：`tuple[int, int]`。
 
-#### 2.122.5. 示例
+#### 2.124.5. 示例
 
 ```python
 status, ret = axcl.rt.stream_query(stream)
@@ -5461,11 +5629,11 @@ status, ret = axcl.rt.stream_query(stream)
 
 <a id="axcl.rt.synchronize_stream"></a>
 
-### 2.123. axcl.rt.synchronize_stream
+### 2.125. axcl.rt.synchronize_stream
 
 阻塞等待调用本函数前提交到 Stream 的所有任务完成。
 
-#### 2.123.1. 函数
+#### 2.125.1. 函数
 
 **Python 调用**
 
@@ -5479,21 +5647,21 @@ ret = axcl.rt.synchronize_stream(stream)
 axclError axclrtSynchronizeStream(axclrtStream stream);
 ```
 
-#### 2.123.2. 参数
+#### 2.125.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | stream | int &#124; None | axclrtCreateStream 返回的 Stream 句柄。 |
 
-#### 2.123.3. 返回值
+#### 2.125.3. 返回值
 
 - `ret`: *int* — 此前提交到 Stream 的所有任务均已成功完成。失败。
 
-#### 2.123.4. 说明
+#### 2.125.4. 说明
 
 返回类型：`int`。
 
-#### 2.123.5. 示例
+#### 2.125.5. 示例
 
 ```python
 ret = axcl.rt.synchronize_stream(stream)
@@ -5503,11 +5671,11 @@ ret = axcl.rt.synchronize_stream(stream)
 
 <a id="axcl.rt.synchronize_stream_with_timeout"></a>
 
-### 2.124. axcl.rt.synchronize_stream_with_timeout
+### 2.126. axcl.rt.synchronize_stream_with_timeout
 
 在指定超时时间内，阻塞等待调用本函数前提交到 Stream 的所有任务完成。
 
-#### 2.124.1. 函数
+#### 2.126.1. 函数
 
 **Python 调用**
 
@@ -5521,22 +5689,22 @@ ret = axcl.rt.synchronize_stream_with_timeout(stream, timeout)
 axclError axclrtSynchronizeStreamWithTimeout(axclrtStream stream, int32_t timeout);
 ```
 
-#### 2.124.2. 参数
+#### 2.126.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | stream | int &#124; None | axclrtCreateStream 返回的 Stream 句柄。 |
 | timeout | int | 超时时间，单位为毫秒。`-1` 表示无限等待。 |
 
-#### 2.124.3. 返回值
+#### 2.126.3. 返回值
 
 - `ret`: *int* — 此前提交到 Stream 的所有任务均已在超时时间内成功完成。失败。
 
-#### 2.124.4. 说明
+#### 2.126.4. 说明
 
 返回类型：`int`。
 
-#### 2.124.5. 示例
+#### 2.126.5. 示例
 
 ```python
 ret = axcl.rt.synchronize_stream_with_timeout(stream, timeout)
@@ -5546,11 +5714,11 @@ ret = axcl.rt.synchronize_stream_with_timeout(stream, timeout)
 
 <a id="axcl.rt.exec_worker"></a>
 
-### 2.125. axcl.rt.exec_worker
+### 2.127. axcl.rt.exec_worker
 
 在当前 Context 关联的 Device 上启动 userworker 进程。
 
-#### 2.125.1. 函数
+#### 2.127.1. 函数
 
 **Python 调用**
 
@@ -5564,23 +5732,23 @@ pid, ret = axcl.rt.exec_worker(path, argv)
 axclError axclrtExecWorker(const char *path, const int32_t *argc, const char *argv[], uint32_t *pid);
 ```
 
-#### 2.125.2. 参数
+#### 2.127.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | path | str &#124; bytes &#124; None | userworker 可执行文件的 Device 路径。 |
 | argv | list | 可选参数列表。None 或空列表表示没有参数。条目不得为 None。这些条目在程序名之后传给 userworker，因此 userworker 收到的 `argv[0]` 为 `path`。 |
 
-#### 2.125.3. 返回值
+#### 2.127.3. 返回值
 
 - `pid`: *int* — 成功时接收 Device 进程 ID。
 - `ret`: *int* — userworker 已成功启动并初始化。失败。
 
-#### 2.125.4. 说明
+#### 2.127.4. 说明
 
 返回类型：`tuple[int, int]`。
 
-#### 2.125.5. 示例
+#### 2.127.5. 示例
 
 ```python
 pid, ret = axcl.rt.exec_worker(path, argv)
@@ -5590,11 +5758,11 @@ pid, ret = axcl.rt.exec_worker(path, argv)
 
 <a id="axcl.rt.kill_worker"></a>
 
-### 2.126. axcl.rt.kill_worker
+### 2.128. axcl.rt.kill_worker
 
 终止并回收 userworker 进程。
 
-#### 2.126.1. 函数
+#### 2.128.1. 函数
 
 **Python 调用**
 
@@ -5608,21 +5776,21 @@ ret = axcl.rt.kill_worker(pid)
 axclError axclrtKillWorker(uint32_t pid);
 ```
 
-#### 2.126.2. 参数
+#### 2.128.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
 | pid | int | axclrtExecWorker 返回的 Device 进程 ID。 |
 
-#### 2.126.3. 返回值
+#### 2.128.3. 返回值
 
 - `ret`: *int* — 进程及其 Host 端通信资源已释放。失败。
 
-#### 2.126.4. 说明
+#### 2.128.4. 说明
 
 返回类型：`int`。
 
-#### 2.126.5. 示例
+#### 2.128.5. 示例
 
 ```python
 ret = axcl.rt.kill_worker(pid)
@@ -5632,11 +5800,11 @@ ret = axcl.rt.kill_worker(pid)
 
 <a id="axcl.rt.worker_send"></a>
 
-### 2.127. axcl.rt.worker_send
+### 2.129. axcl.rt.worker_send
 
 向 userworker 进程发送一条完整消息。
 
-#### 2.127.1. 函数
+#### 2.129.1. 函数
 
 **Python 调用**
 
@@ -5650,7 +5818,7 @@ ret = axcl.rt.worker_send(pid, buf, size, timeout)
 axclError axclrtWorkerSend(uint32_t pid, const void *buf, uint32_t size, int32_t timeout);
 ```
 
-#### 2.127.2. 参数
+#### 2.129.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
@@ -5659,15 +5827,15 @@ axclError axclrtWorkerSend(uint32_t pid, const void *buf, uint32_t size, int32_t
 | size | int | 消息大小，单位为字节。必须大于零。 |
 | timeout | int | 超时时间，单位为毫秒。使用 NO_TIMEOUT 表示无限等待；其他负值无效。 |
 
-#### 2.127.3. 返回值
+#### 2.129.3. 返回值
 
 - `ret`: *int* — 已成功发送完整消息。失败。
 
-#### 2.127.4. 说明
+#### 2.129.4. 说明
 
 返回类型：`int`。
 
-#### 2.127.5. 示例
+#### 2.129.5. 示例
 
 ```python
 ret = axcl.rt.worker_send(pid, buf, size, timeout)
@@ -5677,11 +5845,11 @@ ret = axcl.rt.worker_send(pid, buf, size, timeout)
 
 <a id="axcl.rt.worker_recv"></a>
 
-### 2.128. axcl.rt.worker_recv
+### 2.130. axcl.rt.worker_recv
 
 从 userworker 进程接收一条完整消息。
 
-#### 2.128.1. 函数
+#### 2.130.1. 函数
 
 **Python 调用**
 
@@ -5695,7 +5863,7 @@ recvlen, ret = axcl.rt.worker_recv(pid, buf, bufsize, timeout)
 axclError axclrtWorkerRecv(uint32_t pid, void *buf, uint32_t bufsize, uint32_t *recvlen, int32_t timeout);
 ```
 
-#### 2.128.2. 参数
+#### 2.130.2. 参数
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
@@ -5704,17 +5872,142 @@ axclError axclrtWorkerRecv(uint32_t pid, void *buf, uint32_t bufsize, uint32_t *
 | bufsize | int | `buf` 的容量，单位为字节。必须大于零。 |
 | timeout | int | 超时时间，单位为毫秒。使用 NO_TIMEOUT 表示无限等待；为零时，如果没有完整消息可用则立即返回。其他负值无效。 |
 
-#### 2.128.3. 返回值
+#### 2.130.3. 返回值
 
 - `recvlen`: *int* — 实际完整消息长度；消息内容写入调用者提供的 buf。
 - `ret`: *int* — 已成功接收完整消息。失败。
 
-#### 2.128.4. 说明
+#### 2.130.4. 说明
 
 返回类型：`tuple[int, int]`。
 
-#### 2.128.5. 示例
+#### 2.130.5. 示例
 
 ```python
 recvlen, ret = axcl.rt.worker_recv(pid, buf, bufsize, timeout)
+```
+
+<a id="axcl.rt.ipc_get_event_handle"></a>
+
+
+### 2.131. axcl.rt.ipc_get_event_handle
+
+导出 IPC Event 凭证： `handle, ret = axcl.rt.ipc_get_event_handle(event)`.
+
+#### 2.131.1. 函数
+
+**Python 调用**
+
+```python
+handle, ret = axcl.rt.ipc_get_event_handle(event)
+```
+
+**C++ 原型**
+
+```cpp
+axclError axclrtIpcGetEventHandle(axclrtEvent event, axclrtIpcEventHandle *handle);
+```
+
+#### 2.131.2. 参数
+
+| 名称 | 类型 | 说明 |
+|---|---|---|
+| event | int &#124; None | 使用 `axcl.AXCL_EVENT_IPC` 创建的 Event。 |
+
+#### 2.131.3. 返回值
+
+- `(handle, ret)`. 仅在 ret 为 AXCL_SUCC 时使用返回的不透明字典。
+
+通过 `multiprocessing.Connection.send(handle)` 等方式将完整字典原样传给导入进程。不要传递仅在本进程有效的 Event 整数。生产者与消费者调用顺序参见 `axcl.sample.ipcevent`。
+
+#### 2.131.4. 说明
+
+返回类型： `tuple[dict, int]`.
+
+<br>
+
+
+<a id="axcl.rt.ipc_open_event_handle"></a>
+
+
+### 2.132. axcl.rt.ipc_open_event_handle
+
+导入凭证： `event, ret = axcl.rt.ipc_open_event_handle(handle)`.
+
+#### 2.132.1. 函数
+
+**Python 调用**
+
+```python
+event, ret = axcl.rt.ipc_open_event_handle(handle)
+```
+
+**C++ 原型**
+
+```cpp
+axclError axclrtIpcOpenEventHandle(axclrtIpcEventHandle handle, axclrtEvent *event);
+```
+
+#### 2.132.2. 参数
+
+| 名称 | 类型 | 说明 |
+|---|---|---|
+| handle | dict &#124; None | 从 `ipc_get_event_handle` 接收的原样字典。传入 `None` 时返回 `(0, AXCL_ERR_RT_NULL_POINTER)`。 |
+
+#### 2.132.3. 返回值
+
+- `(event, ret)`. 仅在 ret 为 AXCL_SUCC 时使用本地 Event，使用完毕后销毁。
+
+选择与生产者相同的 Device，并在本进程创建消费者 Stream。初始化阶段按 `axcl.sample.ipcevent` 中的顺序各 Open 一次；导入方也可对导入的 Event 执行 Record，创建方直接使用原有句柄等待，无需重新 Get/Open。销毁任意一端的 Event 均不影响对端已有引用或已接受的等待。最后一个 Event 引用关闭后，Open 会失败，应在此前完成导入。
+
+#### 2.132.4. 说明
+
+返回类型： `tuple[int, int]`.
+
+<br>
+
+<a id="axcl.rt.engine_load_from_host_mem"></a>
+
+### 2.133. axcl.rt.engine_load_from_host_mem
+
+从 Host 内存加载离线模型到当前设备的 Engine。
+
+#### 2.133.1. 函数
+
+**Python 调用**
+
+```python
+model_id, ret = axcl.rt.engine_load_from_host_mem(model, model_size)
+```
+
+**C++ 原型**
+
+```cpp
+axclError axclrtEngineLoadFromHostMem(const void *model, uint64_t modelSize, uint64_t *modelId);
+```
+
+#### 2.133.2. 参数
+
+| 名称 | 类型 | 说明 |
+|---|---|---|
+| model | int &#124; None | 由 `malloc` 或 `axclrtMallocHost`（`axcl.rt.malloc_host`）分配的模型数据的 Host 地址。不能为 `None`。在此同步调用返回前，保持缓冲区有效且不修改其中的数据。 |
+| model_size | int | 模型数据大小，单位为字节，范围为 `[1, UINT32_MAX]`。 |
+
+#### 2.133.3. 返回值
+
+- `model_id`: *int* — 成功时返回模型 ID。
+- `ret`: *int* — 模型已成功加载。失败。
+
+#### 2.133.4. 说明
+
+加载返回前，不要销毁当前 Runtime Context、关闭其设备或调用 `axcl.finalize()`。
+
+如果当前默认 Stream 正在等待某个 Runtime API 回调返回，不要在该回调中调用本接口。
+
+Worker 在 [`engine_unload`](#axcl.rt.engine_unload) 中成功销毁模型句柄后才释放 Device 模型缓冲区。Engine V3 无法原地复用权重时仍可能拷贝。要求配套的 Host Runtime 和支持 Engine V3 的 AX8860 Device Worker。
+
+#### 2.133.5. 示例
+
+```python
+model_id, ret = axcl.rt.engine_load_from_host_mem(model, model_size)
 ```

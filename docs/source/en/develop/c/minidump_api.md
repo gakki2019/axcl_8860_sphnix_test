@@ -42,6 +42,7 @@ The selected directory must be writable. If it does not exist, this function cre
 - If minidump is already enabled, this function returns `true` without changing the current dump directory.
 - Call [axclUninitializeMinidump](#axclUninitializeMinidump) before initializing again with a different configuration.
 - The dump file name includes the process name, process ID, thread ID, and UTC timestamp.
+- Not supported on `loongarch64` hosts: `libaxcl_minidump.so` and the CMake target `axcl::minidump` are not built on `loongarch64` because upstream Breakpad lacks LoongArch64 CPU context support; guard calls with `if(TARGET axcl::minidump)`.
 
 #### Returns
 

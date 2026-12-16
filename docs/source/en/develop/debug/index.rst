@@ -1,10 +1,9 @@
 Debugging
 =========
 
-This section describes the AXCL RT and COMM driver proc interfaces, including usage, output fields, and troubleshooting procedures.
+This section describes the debugging interfaces and troubleshooting procedures for AXCL, covering host-side kernel driver proc nodes, output field definitions, and common diagnostic workflows.
 
 .. toctree::
-    :maxdepth: 1
+    :maxdepth: 2
 
-    rt
-    comm
+    driver/index

@@ -1,4 +1,4 @@
-# 如何解析 minidump?
+# 如何解析 minidump？
 
 本文说明如何使用 AXCL 用户态进程崩溃时生成的 minidump 分析崩溃问题。
 
@@ -6,7 +6,7 @@
 
 AXCL 使用 [Google Breakpad](https://github.com/google/breakpad) 在用户态进程崩溃时生成 minidump，用于保存崩溃现场并支持后续离线分析。
 
-Breakpad 是用于进程崩溃捕获和离线分析的 crash reporting 组件。进程发生 `SIGSEGV` 等 fatal exception 时，Breakpad 在崩溃现场写出 minidump 文件。minidump 是轻量级崩溃转储，通常记录异常类型、崩溃地址、线程上下文、寄存器、调用栈地址、已加载模块等信息，文件后缀通常为 `.dmp`。
+Breakpad 是用于进程崩溃捕获和离线分析的崩溃上报组件。进程发生 `SIGSEGV` 等致命异常时，Breakpad 在崩溃现场写出 minidump 文件。minidump 是轻量级崩溃转储，通常记录异常类型、崩溃地址、线程上下文、寄存器、调用栈地址、已加载模块等信息，文件后缀通常为 `.dmp`。
 
 minidump 与 Linux core dump 不同。core dump 通常包含更完整的进程内存镜像，体积较大；minidump 只保存崩溃分析所需的关键现场信息，体积较小，便于在实际运行环境中收集和归档。
 
@@ -15,10 +15,11 @@ minidump 本身不包含完整调试信息。AXCL 的发布/安装产物通常�
 使用 AXCL 的 host 进程和 device 侧 `slave_worker` / `slave_daemon` 进程都可能生成 minidump，分析流程相同；区别只在于根据崩溃进程选择对应的 symbol path。通过 [axclInitializeMinidump](../develop/c/minidump_api.md#axclInitializeMinidump) 启用 minidump 的 host 进程，按以下顺序确定 `.dmp` 的写入目录：[AXCL_DUMP_DIR](../appendix/environment_variables.md#AXCL_DUMP_DIR) 指定的目录、调用时传入的目录、Linux 下的 `/tmp`。
 
 ```{important}
-函数名、源码文件和行号依赖于匹配的 Breakpad symbols。symbols 应与崩溃二进制来自同一次构建；不同构建产出的 symbols 可能无法正确解析源码行号。
+- 函数名、源码文件和行号依赖于匹配的 Breakpad symbols。symbols 应与崩溃二进制来自同一次构建；不同构建产出的 symbols 可能无法正确解析源码行号。
+- `loongarch64` 主控当前不支持 Breakpad minidump（不提供 `libaxcl_minidump.so`），`x86_64`、`aarch64`、`riscv64` 主控及设备侧不受影响。
 ```
 
-symbols 获取方式见 [用户态构建文档的 Minidump 章节](../develop/build/usr.md#minidump-symbols)。该章节已经说明如何生成 `axcl-host-minidump-symbols.tar.gz`、`axcl-device-minidump-symbols.tar.gz`、`axcl-all-minidump-symbols.tar.gz`，本文不重复 symbols 生成步骤。
+symbols 获取方式见 [用户态构建指南的 Minidump 章节](../develop/build/usr.md#minidump-symbols)。该章节已经说明如何生成 `axcl-host-minidump-symbols.tar.gz`、`axcl-device-minidump-symbols.tar.gz`、`axcl-all-minidump-symbols.tar.gz`，本文不重复 symbols 生成步骤。
 
 ```{tip}
 推荐使用自动化脚本：AXCL 提供了自动化分析脚本 `analyze_minidump.sh`，可一键完成解包、路径匹配与调用栈解析，详见 [analyze_minidump.sh 工具说明](../develop/tools/analyze_minidump.md)。如需了解底层手工解析细节，请继续参考下文。
@@ -63,7 +64,7 @@ find /tmp/axcl-symbols -maxdepth 4 -type d | sort | head -80
 
 - `host/<variant>/tools/minidump_stackwalk` 是解析工具，后续 `STACKWALK` 变量指向该文件。
 - `host/<variant>/symbols` 是 host 进程使用的 symbols。
-- `device/arm64_glibc/symbols` 是 device 侧 `slave_worker` / `slave_daemon` 和 native SDK `.so` 使用的 symbols。
+- `device/arm64_glibc/symbols` 是 device 侧 `slave_worker` / `slave_daemon` 和 NATIVE SDK `.so` 使用的 symbols。
 
 `minidump_stackwalk` 工具路径示例：
 
@@ -154,7 +155,7 @@ Crash address: 0x0
 
 `Crash reason` 说明触发崩溃的信号或异常类型，例如 `SIGSEGV` 通常表示非法内存访问。
 
-### 6.2 找到 crashed 线程
+### 6.2 找到崩溃线程
 
 ```bash
 grep -n "(crashed)" stackwalk.txt
@@ -166,7 +167,7 @@ grep -n "(crashed)" stackwalk.txt
 125:Thread 0 (crashed)
 ```
 
-记录这一行的行号，并从这一行开始查看后续几十行。例如 crashed 线程在第 125 行：
+记录这一行的行号，并从这一行开始查看后续几十行。例如崩溃线程在第 125 行：
 
 ```bash
 LINE=125
@@ -184,10 +185,10 @@ module!function [file.cpp : line + offset]
 例如：
 
 ```text
-axcl_sample_runtime!main [main.cpp : 25 + 0x0]
+axcl_sample_runtime!main [main.cpp : 32 + 0x0]
 ```
 
-看到 `函数名 + 源码文件 + 行号`，说明当前 `.dmp`、symbols 和 symbol path 基本匹配，可以根据 crashed 线程中的源码位置继续定位问题。
+看到 `函数名 + 源码文件 + 行号`，说明当前 `.dmp`、symbols 和 symbol path 基本匹配，可以根据崩溃线程中的源码位置继续定位问题。
 
 只看到地址的示例：
 
@@ -197,9 +198,9 @@ libaxcl_rt.so + 0x123456
 
 或者只有模块名、没有源码行号，通常与第 8 节中的符号检查项相关。
 
-## 7. 反馈给研发的信息
+## 7. 离线分析所需提供的信息
 
-用于离线分析的最小信息包括：
+进行离线分析至少需要提供以下信息：
 
 1. 原始 `.dmp` 文件。
 2. 与崩溃二进制同一次构建生成的 symbols 包，或能够唯一对应到该 symbols 包的构建信息。
@@ -236,9 +237,9 @@ find /tmp/axcl-symbols -name '*.sym' | head
 
 `.sym` 数量为 0 时，通常表示 symbols 包不正确或解压目录不正确。
 
-### 8.2 crashed 线程位于 native SDK `.so`
+### 8.2 崩溃线程位于 NATIVE SDK `.so`
 
-crashed 线程落在 native SDK `.so` 时，device symbols 中通常存在对应库的符号：
+崩溃线程落在 NATIVE SDK `.so` 时，device symbols 中通常存在对应库的符号：
 
 ```bash
 find /tmp/axcl-symbols/device/arm64_glibc/symbols/lib -maxdepth 3 -name '*.sym' | sort | head -50
@@ -270,7 +271,7 @@ find /tmp/axcl-symbols/device/arm64_glibc/symbols/lib -maxdepth 3 -name '*.sym' 
 #include <cstdlib>
 ```
 
-`main()` 中 `axclInitializeMinidump(nullptr);` 后的临时改动：
+`main()` 中 `axclInitializeMinidump(nullptr);` 对应的 `#endif` 之后的临时改动：
 
 ```cpp
 if (std::getenv("AXCL_SAMPLE_RUNTIME_NULL_DEREF")) {
@@ -285,10 +286,11 @@ if (std::getenv("AXCL_SAMPLE_RUNTIME_NULL_DEREF")) {
 +#include <cstdlib>
  #include <thread>
  #include "axcl.h"
- #include "axcl_minidump.h"
 @@
  int main(int argc, char *argv[]) {
+ #ifdef AXCL_HAVE_MINIDUMP
      axclInitializeMinidump(nullptr);
+ #endif
 +
 +    if (std::getenv("AXCL_SAMPLE_RUNTIME_NULL_DEREF")) {
 +        volatile int *null_ptr = nullptr;
@@ -315,7 +317,7 @@ axcl/out/axcl_linux_x64_gnu/bin/axcl_sample_runtime
 
 ### A.3 提取 symbols
 
-symbols 生成方式见 [用户态构建文档的 Minidump 章节](../develop/build/usr.md#minidump-symbols)。本实例使用 host symbols：
+symbols 生成方式见 [用户态构建指南的 Minidump 章节](../develop/build/usr.md#minidump-symbols)。本实例使用 host symbols：
 
 ```bash
 cd axcl
@@ -407,7 +409,7 @@ grep -nE "Crash reason|Crash address|Thread [0-9]+ \(crashed\)|axcl_sample|main.
 121:Crash reason:  SIGSEGV /SEGV_MAPERR
 122:Crash address: 0x0
 125:Thread 0 (crashed)
-126: 0  axcl_sample_runtime!main [main.cpp : 25 + 0x0]
+126: 0  axcl_sample_runtime!main [main.cpp : 32 + 0x0]
 ```
 
 上述结果表示：
@@ -415,11 +417,11 @@ grep -nE "Crash reason|Crash address|Thread [0-9]+ \(crashed\)|axcl_sample|main.
 - `Crash reason: SIGSEGV /SEGV_MAPERR`：非法内存访问。
 - `Crash address: 0x0`：访问地址为空地址。
 - `Thread 0 (crashed)`：崩溃线程为线程 0。
-- `axcl_sample_runtime!main [main.cpp : 25 + 0x0]`：symbols 将崩溃地址解析到修改后的 `main.cpp` 第 25 行，即临时代码中的 `*null_ptr = 0;`。
+- `axcl_sample_runtime!main [main.cpp : 32 + 0x0]`：symbols 将崩溃地址解析到修改后的 `main.cpp` 第 32 行，即临时代码中的 `*null_ptr = 0;`。
 
 ### A.8 恢复临时代码
 
-验证结束后，恢复 `axcl/host/sample/runtime/main.cpp` 中用于触发崩溃的临时代码。在源码仓库中使用以下命令恢复该文件：
+验证结束后，恢复 `axcl/host/sample/runtime/main.cpp` 中用于触发崩溃的临时代码。若使用源码压缩包，请提前备份 `main.cpp` 并在验证后手动恢复；在 Git 源码仓库中可使用以下命令恢复该文件：
 
 ```bash
 cd axcl

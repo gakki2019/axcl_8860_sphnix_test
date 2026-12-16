@@ -11,7 +11,7 @@
 - [axclrtEngineExecuteAsync](#axclrtEngineExecuteAsync)：向 Stream 提交模型推理任务。
 - [axclrtEngineExecuteAsyncV2](#axclrtEngineExecuteAsyncV2)：向 Stream 提交模型推理任务，并在 Native 异步引擎上运行。
 - [axclrtEngineExecuteV2](#axclrtEngineExecuteV2)：提交完整的 IO 绑定，并在默认 Stream 上同步执行。
-- [axclrtEngineFinalize](#axclrtEngineFinalize)：反初始化当前 Context 所属设备上的 Engine。
+- [axclrtEngineFinalize](#axclrtEngineFinalize)：已废弃的兼容性空实现；Engine 由设备侧 Worker 自动反初始化。
 - [axclrtEngineGetAffinity](#axclrtEngineGetAffinity)：获取已加载模型的 NPU 核亲和性掩码。
 - [axclrtEngineGetContextAffinity](#axclrtEngineGetContextAffinity)：获取指定 Engine Context 的亲和性；当前版本不支持此操作。
 - [axclrtEngineGetIOInfo](#axclrtEngineGetIOInfo)：创建描述已加载模型输入和输出的 Host 侧 IO 元数据对象。
@@ -43,9 +43,10 @@
 - [axclrtEngineGetUsageFromMem](#axclrtEngineGetUsageFromMem)：获取 Device 内存中模型数据的 Engine 内存用量。
 - [axclrtEngineGetUsageFromModelId](#axclrtEngineGetUsageFromModelId)：获取已加载模型的 Engine 内存用量。
 - [axclrtEngineGetVNpuKind](#axclrtEngineGetVNpuKind)：获取当前 Context 所属设备上 Engine 的 VNPU 模式。
-- [axclrtEngineInit](#axclrtEngineInit)：在调用线程当前 Context 所属的设备上初始化 Engine。
+- [axclrtEngineInit](#axclrtEngineInit)：已废弃的兼容性空实现；Engine 由设备侧 Worker 自动初始化。
 - [axclrtEngineLoadFromFile](#axclrtEngineLoadFromFile)：从 Host 文件向当前设备的 Engine 加载离线模型。
 - [axclrtEngineLoadFromMem](#axclrtEngineLoadFromMem)：从 Device 内存向当前设备的 Engine 加载离线模型。
+- [axclrtEngineLoadFromHostMem](#axclrtEngineLoadFromHostMem)：从 Host 内存向当前设备的 Engine 加载离线模型。
 - [axclrtEngineSetAffinity](#axclrtEngineSetAffinity)：设置已加载模型的 NPU 核亲和性掩码。
 - [axclrtEngineSetContextAffinity](#axclrtEngineSetContextAffinity)：设置指定 Engine Context 的亲和性；当前版本不支持此操作。
 - [axclrtEngineSetDynamicBatchSize](#axclrtEngineSetDynamicBatchSize)：在 IO 绑定对象中保存后续推理使用的动态 batch 大小。
@@ -76,7 +77,7 @@ AXCL_EXPORT axclError axclrtEngineCreateContext(uint64_t modelId, uint64_t *cont
 | 名称 | 方向 | 说明 |
 |---|---|---|
 | modelId | in | 已加载的模型 ID。 |
-| contextId | out | 成功时返回创建的 Engine Context ID。不能为 NULL。 |
+| contextId | out | 成功时返回非零的 Engine Context ID。不能为 NULL。 |
 
 #### 2.1.3. 返回值
 
@@ -85,7 +86,7 @@ AXCL_EXPORT axclError axclrtEngineCreateContext(uint64_t modelId, uint64_t *cont
 
 #### 2.1.4. 说明
 
-一个模型可以创建多个 Engine Context，每个 Engine Context 具有独立的执行状态。Engine Context 没有单独的销毁接口；通过 [axclrtEngineUnload](#axclrtEngineUnload) 卸载模型后，其 Engine Context ID 失效。本接口中的 Engine Context 与 [axclrtCreateContext](context_api.md#axclrtCreateContext) 创建的 Runtime Context 是两种不同的对象。
+一个模型可以创建多个 Engine Context，每个 Engine Context 具有独立的执行状态。Engine Context 没有单独的销毁接口；通过 [axclrtEngineUnload](#axclrtEngineUnload) 卸载模型后，其 Engine Context ID 失效。本接口中的 Engine Context 与 [axclrtCreateContext](context_api.md#axclrtCreateContext) 创建的 Runtime Context 是两种不同的对象。失败时，`contextId` 指向的输出值保持不变；请求发出后发生的失败不能确认 Device 是否已创建 Context。
 
 #### 2.1.5. 参考
 
@@ -238,7 +239,9 @@ AXCL_EXPORT axclError axclrtEngineExecute(uint64_t modelId, uint64_t contextId, 
 
 #### 2.6.4. 说明
 
-调用者必须为全部输入和输出绑定满足大小要求的有效缓冲区，并确保模型、Engine Context、IO 对象和 Device 缓冲区在本函数返回前始终有效。`io` 中的每个输入和输出都必须绑定到与默认 Stream 位于同一设备的 Device 内存，否则本函数失败，且不会发送请求。
+- 调用者必须为全部输入和输出绑定满足大小要求的有效缓冲区，并确保模型、Engine Context、IO 对象和 Device 缓冲区在本函数返回前始终有效。`io` 中的每个输入和输出都必须绑定到与默认 Stream 位于同一设备的 Device 内存，否则本函数失败，且不会发送请求。
+- Device 端产生的错误按原值返回，可用 [axclrtGetErrorString](other_api.md#axclrtGetErrorString) 解析。其他等待 Device 响应的同步 Engine 接口也按同样方式返回 Device 错误；异步 Engine 接口的 Device 执行错误通过 Stream 同步返回，具体行为见相应接口说明。
+- 通过 [axclrtMemMapDevAddr](memory_api.md#axclrtMemMapDevAddr) 登记的缓冲区，在通过 Host 对物理地址、登记范围和设备归属的检查后，可以绑定为输入或输出。登记句柄和底层内存必须保持有效，直到函数返回。迁移到 [axclrtEngineExecuteV2](#axclrtEngineExecuteV2) 或 [axclrtEngineExecuteAsyncV2](#axclrtEngineExecuteAsyncV2) 时，请使用 Runtime 分配或通过 IPC 导入的缓冲区。由于外部登记的缓冲区缓存属性未知，两个 V2 接口都会在 Host 侧拒绝这类句柄。
 
 <br>
 
@@ -290,7 +293,7 @@ AXCL_EXPORT axclError axclrtEngineExecuteAsync(uint64_t modelId, uint64_t contex
 
 向 Stream 提交模型推理任务，并在 Native 异步引擎上运行。
 
-与 [axclrtEngineExecuteAsync](#axclrtEngineExecuteAsync) 不同，Stream 不等待推理：Native 引擎接受任务后，Stream 在推理运行的同时继续执行后续命令。
+与 [axclrtEngineExecuteAsync](#axclrtEngineExecuteAsync) 不同，推理不占住 Stream：Native 引擎接受任务后，Stream 上后续的 ExecuteAsyncV2 在推理运行期间继续提交，其他命令则在 Device 上等待它结束。
 
 #### 2.8.1. 函数
 
@@ -316,7 +319,8 @@ AXCL_EXPORT axclError axclrtEngineExecuteAsyncV2(uint64_t modelId, uint64_t cont
 #### 2.8.4. 说明
 
 - 不支持包含多个 shape group 的模型；Native 引擎会拒绝此类模型，该错误由 `stream` 上的下一次 [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream) 返回。
-- `stream` 上的后续命令不等待本次推理。读取其输出的命令必须显式排在其后：在本调用之后记录一个 Event，并让读取输出的 Stream（可以就是 `stream`）通过 [axclrtStreamWaitEvent](event_api.md#axclrtStreamWaitEvent) 等待该 Event，或先在 Host 上同步。
+- `stream` 上的后续命令在 Device 上排在本次推理之后。除 ExecuteAsyncV2 和 [axclrtRecordEvent](event_api.md#axclrtRecordEvent) 外的命令（例如用 [axclrtMemcpyAsync](memory_api.md#axclrtMemcpyAsync) 拷贝输出），要等 `stream` 上此前提交的推理全部结束后才开始，二者之间无需 Event 或 Host 同步。`stream` 上连续的 ExecuteAsyncV2 仍可同时在途。
+- Host 调用本身不等待。读取该拷贝写入的 Host 内存前，仍需等待拷贝完成，例如等待在拷贝之后记录的 Event，或调用 [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream)。在其他 Stream 上读取输出的命令，仍需通过 [axclrtStreamWaitEvent](event_api.md#axclrtStreamWaitEvent) 等待在本调用之后于 `stream` 上记录的 Event。
 - 本调用之后在 `stream` 上记录的 Event 只有在本次推理结束后才完成，[axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream) 也只有在其结束后才返回。Event 完成不表示推理成功；推理错误（包括 Native 引擎的拒绝）由 `stream` 上的下一次 [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream) 或 [axclrtSynchronizeStreamWithTimeout](stream_api.md#axclrtSynchronizeStreamWithTimeout) 返回。
 - 例外：如果 Device 无法为该请求获取其 Context 或 Stream（例如资源不足），请求会被丢弃而不执行，后续同步也不会报告错误。
 - 同一 Stream 和同一 Engine Context 上的推理依次执行。在多个 Stream 上同时使用同一个 Engine Context 时，需要应用通过 Event 确定它们的先后顺序。
@@ -364,7 +368,7 @@ AXCL_EXPORT axclError axclrtEngineExecuteV2(uint64_t modelId, uint64_t contextId
 
 #### 2.9.4. 说明
 
-不需要调用 CreateIO 或 SetBuffer。描述数组和 Device 缓冲区在返回前必须保持有效。缓冲区必须属于默认 Stream 所在的设备。本调用不分配、不复制 Tensor 数据，也不接管调用者的任何内存。每个缓冲区必须使用 phyAddr=0，并在 pVirAddr 中填写非空的 RT Token-VA。Host 根据 Token 解析地址、范围和设备归属。非零 phyAddr 和无效 Token 返回 AXCL_ERR_ENGINE_ILLEGAL_PARAM。支持 RT 分配和 IPC 导入的内存；axclrtMemMapDevAddr 生成的 Token 不受支持，因为其 cache 属性未知。没有 Device VA 的 Token 需要模型 / Engine 支持仅物理地址的 IO。当前不支持自定义 pStride/nStrideSize 和 pIoSetting，必须为 NULL/0。nSize 为正的 uint32 字节数。内存操作和缓冲区生命周期仍使用 RT 句柄。Token-VA 和 Device VA 都不能在 Host 上解引用。RT 模型 / Context 句柄保持不变。该 Token 约定仅适用于 RT V2：不要把 Token 描述直接传给 Native Engine。axcl_test_rtengine 中的 axclrtEngineV2Test.* 用例提供了可运行示例和输出比对。可选的 DISABLED_LatencyComparison 用例在 C++ 中比较固定 IO 与重复绑定。
+不需要调用 CreateIO 或 SetBuffer。描述数组和 Device 缓冲区在返回前必须保持有效。缓冲区必须属于默认 Stream 所在的设备。本调用不分配、不复制 Tensor 数据，也不接管调用者的任何内存。每个缓冲区必须使用 phyAddr=0，并在 pVirAddr 中填写非空的 RT Token-VA。Host 根据 Token 解析地址、范围和设备归属。非零 phyAddr 和无效 Token 会被拒绝。支持 RT 分配和 IPC 导入的内存；axclrtMemMapDevAddr 生成的 Token 不受支持，因为其 cache 属性未知。没有 Device VA 的 Token 需要模型 / Engine 支持仅物理地址的 IO。当前不支持自定义 pStride/nStrideSize 和 pIoSetting，必须为 NULL/0。nSize 为正的 uint64 字节容量，包含所有 batch 的实际分配空间。内存操作和缓冲区生命周期仍使用 RT 句柄。Token-VA 和 Device VA 都不能在 Host 上解引用。RT 模型 / Context 句柄保持不变。该 Token 约定仅适用于 RT V2：不要把 Token 描述直接传给 Native Engine。axcl_test_rtengine 中的 axclrtEngineV2Test.* 用例提供了可运行示例和输出比对。可选的 DISABLED_LatencyComparison 用例在 C++ 中比较固定 IO 与重复绑定。
 
 <br>
 
@@ -372,12 +376,12 @@ AXCL_EXPORT axclError axclrtEngineExecuteV2(uint64_t modelId, uint64_t contextId
 
 ### 2.10. axclrtEngineFinalize
 
-反初始化当前 Context 所属设备上的 Engine。
+已废弃的兼容性空实现；Engine 由设备侧 Worker 自动反初始化。
 
 #### 2.10.1. 函数
 
 ```c
-AXCL_EXPORT axclError axclrtEngineFinalize();
+AXCL_EXPORT axclError axclrtEngineFinalize(void);
 ```
 
 #### 2.10.2. 参数
@@ -386,14 +390,13 @@ AXCL_EXPORT axclError axclrtEngineFinalize();
 
 #### 2.10.3. 返回值
 
-- `AXCL_SUCC`：成功反初始化 Engine。
-- 其他错误：失败。
+- `AXCL_SUCC`：始终返回。
 
 #### 2.10.4. 说明
 
-- 反初始化 Engine 前，应等待所有异步推理完成并卸载全部模型。Engine 未初始化，或最后一次配对调用时仍有模型处于加载状态，本函数失败。
-- 初始化在每个 Host 进程中按设备分别计数。如果 [axclrtEngineInit](#axclrtEngineInit) 多次调用成功，则需调用本函数相同次数后，Engine 才会反初始化。
-- 反初始化后，不得继续使用该设备上的模型 ID 和 Engine Context ID。Host 侧 IO 元数据对象和 IO 绑定对象仍由调用者管理，仍需通过对应的销毁接口释放。
+- 已废弃（Deprecated）：仅为保持源码与二进制兼容性保留，新代码无需调用本函数。
+- 设备侧 Worker 自动管理 Engine 生命周期，并在 Worker 退出时自动反初始化 Engine。
+- 本函数不向 Device 发送请求，不卸载模型，也不销毁 Host 侧 IO 元数据对象或 IO 绑定对象。调用者在释放设备前仍需通过 [axclrtEngineUnload](#axclrtEngineUnload) 卸载模型，并通过对应的销毁接口释放 Host 侧 IO 对象和显式 Stream。
 
 <br>
 
@@ -485,7 +488,7 @@ AXCL_EXPORT axclError axclrtEngineGetIOInfo(uint64_t modelId, axclrtEngineIOInfo
 
 #### 2.13.4. 说明
 
-不再使用返回的句柄时，通过 [axclrtEngineDestroyIOInfo](#axclrtEngineDestroyIOInfo) 销毁。通过该对象获取的张量名称指针仅在句柄销毁前有效。
+失败时，`ioInfo` 指向的输出值保持不变。不再使用返回的句柄时，通过 [axclrtEngineDestroyIOInfo](#axclrtEngineDestroyIOInfo) 销毁。通过该对象获取的张量名称指针仅在句柄销毁前有效。Worker 会拒绝无法编码的张量元数据，例如维度超过 8 的 shape。
 
 #### 2.13.5. 参考
 
@@ -515,7 +518,8 @@ AXCL_EXPORT axclError axclrtEngineGetIOInfoV2(uint64_t modelId, AX_ENGINE_IO_INF
 
 #### 2.14.3. 返回值
 
-- 成功时返回 AXCL_SUCC，否则返回错误码。
+- `AXCL_SUCC`：成功返回元数据。
+- 其他错误：失败。
 
 #### 2.14.4. 说明
 
@@ -619,7 +623,7 @@ AXCL_EXPORT axclError axclrtEngineGetInputDataLayout(axclrtEngineIOInfo ioInfo, 
 #### 2.18.1. 函数
 
 ```c
-AXCL_EXPORT axclError axclrtEngineGetInputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, axclrtEngineDataType *type);
+AXCL_EXPORT axclError axclrtEngineGetInputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, AX_ENGINE_DATA_TYPE_T *type);
 ```
 
 #### 2.18.2. 参数
@@ -746,7 +750,7 @@ AXCL_EXPORT uint64_t axclrtEngineGetInputSizeByIndex(axclrtEngineIOInfo ioInfo, 
 
 #### 2.22.3. 返回值
 
-- 成功时返回所需大小，单位为字节；失败时返回编码后的错误值，并设置最后一次错误。
+- 成功时返回所需大小，单位为字节。失败时返回 0。返回 0 后可立即调用 [axclrtGetLastError](other_api.md#axclrtGetLastError) 区分有效结果和失败。
 
 <br>
 
@@ -771,6 +775,10 @@ AXCL_EXPORT const char* axclrtEngineGetModelCompilerVersion(uint64_t modelId);
 #### 2.23.3. 返回值
 
 - 成功时返回线程局部的、以空字符结尾的版本字符串；失败时返回 NULL。同一线程后续调用本接口可能覆盖该字符串，调用者不得释放返回的指针。
+
+#### 2.23.4. 说明
+
+失败时可调用 [axclrtGetLastError](other_api.md#axclrtGetLastError) 获取错误码。
 
 <br>
 
@@ -881,7 +889,7 @@ AXCL_EXPORT uint32_t axclrtEngineGetNumInputs(axclrtEngineIOInfo ioInfo);
 
 #### 2.27.3. 返回值
 
-- 成功时返回输入数量。如果 `ioInfo` 为 NULL，返回值为编码后的错误值，可通过 [axclrtGetLastError](other_api.md#axclrtGetLastError) 获取错误。
+- 成功时返回输入数量，失败时返回 0。返回 0 后可立即调用 [axclrtGetLastError](other_api.md#axclrtGetLastError) 区分有效结果和失败。
 
 <br>
 
@@ -905,7 +913,7 @@ AXCL_EXPORT uint32_t axclrtEngineGetNumOutputs(axclrtEngineIOInfo ioInfo);
 
 #### 2.28.3. 返回值
 
-- 成功时返回输出数量。如果 `ioInfo` 为 NULL，返回值为编码后的错误值，可通过 [axclrtGetLastError](other_api.md#axclrtGetLastError) 获取错误。
+- 成功时返回输出数量，失败时返回 0。返回 0 后可立即调用 [axclrtGetLastError](other_api.md#axclrtGetLastError) 区分有效结果和失败。
 
 <br>
 
@@ -1005,7 +1013,7 @@ AXCL_EXPORT axclError axclrtEngineGetOutputDataLayout(axclrtEngineIOInfo ioInfo,
 #### 2.32.1. 函数
 
 ```c
-AXCL_EXPORT axclError axclrtEngineGetOutputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, axclrtEngineDataType *type);
+AXCL_EXPORT axclError axclrtEngineGetOutputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, AX_ENGINE_DATA_TYPE_T *type);
 ```
 
 #### 2.32.2. 参数
@@ -1132,7 +1140,7 @@ AXCL_EXPORT uint64_t axclrtEngineGetOutputSizeByIndex(axclrtEngineIOInfo ioInfo,
 
 #### 2.36.3. 返回值
 
-- 成功时返回所需大小，单位为字节；失败时返回编码后的错误值，并设置最后一次错误。
+- 成功时返回所需大小，单位为字节。失败时返回 0。返回 0 后可立即调用 [axclrtGetLastError](other_api.md#axclrtGetLastError) 区分有效结果和失败。
 
 <br>
 
@@ -1283,7 +1291,7 @@ AXCL_EXPORT axclError axclrtEngineGetVNpuKind(axclrtEngineVNpuKind *npuKind);
 
 #### 2.41.4. 说明
 
-调用本接口前，必须已在该设备上初始化 Engine。
+设备激活时，设备侧 Worker 会自动以 [AXCL_VNPU_DISABLE](reference/enum.md#AXCL_VNPU_DISABLE) 初始化 Engine。
 
 <br>
 
@@ -1291,7 +1299,7 @@ AXCL_EXPORT axclError axclrtEngineGetVNpuKind(axclrtEngineVNpuKind *npuKind);
 
 ### 2.42. axclrtEngineInit
 
-在调用线程当前 Context 所属的设备上初始化 Engine。
+已废弃的兼容性空实现；Engine 由设备侧 Worker 自动初始化。
 
 #### 2.42.1. 函数
 
@@ -1303,17 +1311,18 @@ AXCL_EXPORT axclError axclrtEngineInit(axclrtEngineVNpuKind npuKind);
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| npuKind | in | 用于初始化设备 Engine 的 VNPU 模式。 |
+| npuKind | in | 忽略。 |
 
 #### 2.42.3. 返回值
 
-- `AXCL_SUCC`：成功初始化 Engine。
-- 其他错误：失败。
+- `AXCL_SUCC`：始终返回。
 
 #### 2.42.4. 说明
 
-- 建立当前 Context 后、使用该设备上的其他 Engine 接口前调用本函数。每次成功初始化后，都应在释放设备前调用 [axclrtEngineFinalize](#axclrtEngineFinalize) 进行反初始化。
-- Engine 已初始化时再次调用本函数，仅当 `npuKind` 与当前生效的 VNPU 模式一致时才成功；模式不同则失败。支持的 VNPU 模式取决于设备。
+- 已废弃（Deprecated）：仅为保持源码与二进制兼容性保留，新代码无需调用本函数。
+- 设备侧 Worker 在激活时自动以 [AXCL_VNPU_DISABLE](reference/enum.md#AXCL_VNPU_DISABLE) 初始化 Engine，并在 Worker 退出时自动反初始化。
+- 本函数不向 Device 发送请求，并忽略 `npuKind`。
+- 需要配套在启动阶段初始化 Engine 的 AX8860 Device Worker。
 
 <br>
 
@@ -1402,7 +1411,11 @@ AXCL_EXPORT axclError axclrtEngineSetAffinity(uint64_t modelId, axclrtEngineSet 
 - `AXCL_SUCC`：成功设置亲和性掩码。
 - 其他错误：失败。
 
-#### 2.45.4. 参考
+#### 2.45.4. 说明
+
+请求发出后发生的失败不能确认 Device 上的亲和性是否已改变。
+
+#### 2.45.5. 参考
 
 - [axclrtEngineGetAffinity](#axclrtEngineGetAffinity)
 - [axclrtEngineCreateContext](#axclrtEngineCreateContext)
@@ -1624,3 +1637,40 @@ AXCL_EXPORT axclError axclrtEngineUnload(uint64_t modelId);
 #### 2.52.4. 说明
 
 调用本函数前，必须确保没有同步或异步推理仍在使用该模型或由该模型创建的 Engine Context。本函数成功后，`modelId` 以及为该模型创建的所有 Engine Context ID 均失效，不得再使用。
+
+对于 [axclrtEngineLoadFromHostMem](#axclrtEngineLoadFromHostMem) 加载的模型，Worker 在销毁模型后释放 Device 模型内存。如果释放内存失败，本函数返回错误，但已销毁的 `modelId` 和 Engine Context ID 仍然失效。请求发出后发生的失败不能确认 Device 是否已卸载模型。
+
+<br>
+
+<a id="axclrtEngineLoadFromHostMem"></a>
+
+### 2.53. axclrtEngineLoadFromHostMem
+
+从 Host 内存向当前设备的 Engine 加载离线模型，无需先将模型拷贝到调用者自行申请的 Device 内存。
+
+#### 2.53.1. 函数
+
+```c
+AXCL_EXPORT axclError axclrtEngineLoadFromHostMem(const void *model, uint64_t modelSize, uint64_t *modelId);
+```
+
+#### 2.53.2. 参数
+
+| 名称 | 方向 | 说明 |
+|---|---|---|
+| model | in | `malloc` 或 `axclrtMallocHost` 分配的 Host 内存中的模型数据。不能为 NULL。 |
+| modelSize | in | 模型数据字节数，范围为 `[1, UINT32_MAX]`。 |
+| modelId | out | 成功时返回模型 ID。不能为 NULL。 |
+
+#### 2.53.3. 返回值
+
+- `AXCL_SUCC`：成功加载模型。
+- 其他错误：失败。
+
+#### 2.53.4. 说明
+
+本函数为同步接口。Host 缓冲区在函数返回前必须保持有效且不被修改，返回后即可释放。加载返回前，不要销毁当前 Runtime Context、关闭其设备或调用 `axclFinalize`。
+
+Worker 在 [axclrtEngineUnload](#axclrtEngineUnload) 中成功销毁模型句柄后才释放 Device 模型缓冲区。Engine V3 无法原地复用权重时仍可能拷贝。要求配套的 Host Runtime 和支持 Engine V3 的 AX8860 Device Worker。
+
+如果当前默认 Stream 正在等待某个 Runtime API 回调返回，不要在该回调中调用本接口。

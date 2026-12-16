@@ -24,6 +24,8 @@
 - [axclrtMemcpy2d](#axclrtMemcpy2d): Synchronously copy a 2D rectangle between Host and Device memory.
 - [axclrtMemcpy2dAsync](#axclrtMemcpy2dAsync): Asynchronously submit a 2D rectangle copy between Host and Device memory to a specified Stream.
 - [axclrtMemcpyAsync](#axclrtMemcpyAsync): Asynchronously submit a Host or Device memory copy to a specified Stream.
+- [axclrtMemcpyBatch](#axclrtMemcpyBatch): Copy many independent memory segments between Host and Device in one call.
+- [axclrtMemcpyBatchAsync](#axclrtMemcpyBatchAsync): Asynchronously submit a batch of independent memory copies to a specified Stream.
 - [axclrtMemset](#axclrtMemset): Synchronously set bytes in Device memory to a value.
 - [axclrtMemsetAsync](#axclrtMemsetAsync): Asynchronously submit a Device memory set operation to a specified Stream.
 - [axclrtPointerGetAttributes](#axclrtPointerGetAttributes): Get memory allocation attributes.
@@ -60,6 +62,10 @@ AXCL_EXPORT axclError axclrtFree(void *devPtr);
 - This function can free Device memory allocated by [axclrtMalloc](#axclrtMalloc) or [axclrtMallocCached](#axclrtMallocCached), as well as local virtual address mappings imported via [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey). Must pass the base allocation handle; interior pointers are rejected.
 - For imported memory ([axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey)), this function releases the local virtual address mapping without deallocating the underlying device physical memory allocated by the producer process.
 - For locally allocated device memory, the calling thread must set a Context for the device that owns the memory as its current Context. For imported memory, no active Context is required.
+- Before freeing locally allocated memory, this function removes its exported IPC key and producer reference, if any. The old key cannot be imported again, including after the physical address is reused. Consumer IPC references and imported handles are not revoked; consumers must still close their references and free their local handles.
+- The producer must wait for all consumers to finish using the memory. Automatic key revocation does not synchronize consumers or make their existing handles safe after the physical memory is freed.
+- Explicit producer [axclrtIpcMemClose](#axclrtIpcMemClose) before this call remains supported. Closing an automatically revoked key fails unless the caller still holds an import reference. If remote memory release fails after revocation, the export remains removed. If revocation fails, this function does not release the physical memory.
+- Requires a matching Runtime driver with IPC export revocation support for locally allocated memory.
 - After this function succeeds, `devPtr` is invalid and must not be used again.
 
 #### Remark
@@ -166,7 +172,7 @@ AXCL_EXPORT axclError axclrtIpcMemClose(const char *key);
 
 #### Note
 
-- Both the producer process (which called [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey)) and consumer processes (which called [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey)) must invoke this function to release their IPC references.
+- Both the producer process (which called [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey)) and consumer processes (which called [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey)) should invoke this function to release their IPC references before freeing their handles. Producer [axclrtFree](#axclrtFree) also removes its export reference if it has not been closed. Consumers must still call this function for every import reference.
 - Fails if the calling process holds no IPC reference for `key`.
 - Each call releases one IPC reference. A process that imported `key` several times must call this function once per import. If the process also exported `key`, its import references are released before its export reference.
 - After the producer process closes `key`, new imports of `key` fail.
@@ -958,6 +964,113 @@ For a complete H2D asynchronous copy, asynchronous inference, D2H asynchronous c
 #### Remark
 
 - [axclrtMemcpy](#axclrtMemcpy)
+- [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream)
+
+<br>
+
+<a id="axclrtMemcpyBatch"></a>
+
+### axclrtMemcpyBatch
+
+Copy many independent memory segments between Host and Device in one call.
+
+Segment `i` copies `sizes`[i] bytes from `srcs`[i] to `dsts`[i]. `dsts`, `srcs` and `sizes` are three parallel arrays of `numBatches` entries. Where a segment's memory lives is declared by `attrs:` entry `k` applies to segments `attrsIndexes`[k] through `attrsIndexes`[k+1] - 1, and the last entry applies through `numBatches` - 1. For example, with `numBatches` = 8, `attrsIndexes` = {0, 3} and `numAttrs` = 2, `attrs`[0] applies to segments 0-2 and `attrs`[1] to segments 3-7.
+
+#### Function
+
+```c
+AXCL_EXPORT axclError axclrtMemcpyBatch(void **dsts, void **srcs, size_t *sizes, size_t numBatches, axclrtMemcpyBatchAttr *attrs, size_t *attrsIndexes, size_t numAttrs);
+```
+
+#### Parameters
+
+| Name | Direction | Description |
+|---|---|---|
+| dsts | out | Array of `numBatches` destination addresses. Interpreted per segment according to `attrs`. |
+| srcs | in | Array of `numBatches` source addresses. Interpreted per segment according to `attrs`. |
+| sizes | in | Array of `numBatches` byte counts. A count of 0 skips that segment entirely. |
+| numBatches | in | Number of segments. Must be between 1 and 256. |
+| attrs | in | Array of `numAttrs` location declarations. |
+| attrsIndexes | in | Array of `numAttrs` segment indexes into the unmodified arrays above. `attrsIndexes`[0] must be 0, the values must increase strictly, and the last must be below `numBatches`. |
+| numAttrs | in | Number of entries in `attrs` and `attrsIndexes`. Must be between 1 and `numBatches`. |
+
+#### Returns
+
+- `AXCL_SUCC`: Every segment was copied successfully.
+- `AXCL_ERR_RT_UNSUPPORT`: A segment copies Host to Host or Device to Device.
+- `others`: Failure.
+
+#### Note
+
+- The whole batch must move in one direction, Host to Device or Device to Host, and the Device side of every segment must belong to the device of the calling thread's current Context. A declared location must match what the pointer really is: [AXCL_MEM_LOCATION_TYPE_HOST](reference/enum.md#AXCL_MEM_LOCATION_TYPE_HOST) for memory from [axclrtMallocHost](#axclrtMallocHost), [AXCL_MEM_LOCATION_TYPE_UNREGISTERED](reference/enum.md#AXCL_MEM_LOCATION_TYPE_UNREGISTERED) for ordinary memory such as malloc, and [AXCL_MEM_LOCATION_TYPE_DEVICE](reference/enum.md#AXCL_MEM_LOCATION_TYPE_DEVICE) for memory from [axclrtMalloc](#axclrtMalloc) or [axclrtMallocCached](#axclrtMallocCached). The three are not interchangeable. `id` is only meaningful for a Device location, where it is the virtual device ID.
+- Host to Host and Device to Device are not supported in this release.
+- Segments are independent and may execute concurrently in any order. No two destination ranges may overlap, and no destination range may overlap any source range; the result is undefined if they do. The runtime does not check this, because checking every pair would cost O(n^2).
+- Each Device range must lie entirely within one allocation from [axclrtMalloc](#axclrtMalloc) or [axclrtMallocCached](#axclrtMallocCached).
+- Once `sizes` is known to be non-NULL and `numBatches` to be in range, a `sizes` whose every entry is 0 returns AXCL_SUCC without inspecting any other argument.
+- `dsts`, `srcs`, `sizes`, `attrs` and `attrsIndexes` may be released as soon as this function returns.
+- When several arguments are wrong, the error code reported is for the first problem found, and the index of the offending segment is not reported.
+
+#### Warning
+
+- On failure, the content of both the source and the destination memory is undefined. A batch can stop partway: an unreported number of leading segments may already have run while the rest never started. Retry or abandon the batch as a whole, and do not assume that any prefix took effect. This also applies to AXCL_ERR_COMM_TIMEOUT, which here does NOT mean that nothing was transferred.
+
+#### Remark
+
+- [axclrtMemcpyBatchAsync](#axclrtMemcpyBatchAsync)
+- [axclrtMemcpy](#axclrtMemcpy)
+- [axclrtPointerGetAttributes](#axclrtPointerGetAttributes)
+
+<br>
+
+<a id="axclrtMemcpyBatchAsync"></a>
+
+### axclrtMemcpyBatchAsync
+
+Asynchronously submit a batch of independent memory copies to a specified Stream.
+
+Same segments, parameters and constraints as [axclrtMemcpyBatch](#axclrtMemcpyBatch), executed in submission order on `stream`.
+
+#### Function
+
+```c
+AXCL_EXPORT axclError axclrtMemcpyBatchAsync(void **dsts, void **srcs, size_t *sizes, size_t numBatches, axclrtMemcpyBatchAttr *attrs, size_t *attrsIndexes, size_t numAttrs, axclrtStream stream);
+```
+
+#### Parameters
+
+| Name | Direction | Description |
+|---|---|---|
+| dsts | out | Array of `numBatches` destination addresses. Interpreted per segment according to `attrs`. |
+| srcs | in | Array of `numBatches` source addresses. Interpreted per segment according to `attrs`. |
+| sizes | in | Array of `numBatches` byte counts. A count of 0 skips that segment entirely. |
+| numBatches | in | Number of segments. Must be between 1 and 256. |
+| attrs | in | Array of `numAttrs` location declarations. |
+| attrsIndexes | in | Array of `numAttrs` segment indexes into the unmodified arrays above. |
+| numAttrs | in | Number of entries in `attrs` and `attrsIndexes`. Must be between 1 and `numBatches`. |
+| stream | in | Stream that receives the batch. Must not be NULL unless every entry of `sizes` is 0. |
+
+#### Returns
+
+- `AXCL_SUCC`: The batch was submitted successfully.
+- `AXCL_ERR_RT_UNSUPPORT`: A segment copies Host to Host or Device to Device.
+- `others`: Failure.
+
+#### Note
+
+- This is an asynchronous function. A successful return means only that the batch was submitted, not that it completed. Errors raised while it executes are reported by the next [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream) on `stream`.
+- The Device side of every segment must belong to the device associated with `stream`, not to the calling thread's current Context.
+- Once `sizes` is known to be non-NULL and `numBatches` to be in range, a `sizes` whose every entry is 0 returns AXCL_SUCC without inspecting any other argument, `stream` included, so a NULL `stream` is accepted in that case alone.
+- The five argument arrays may be released as soon as this function returns, but both memory ranges of every segment must stay valid, and the CPU must not access the Host side, until `stream` is synchronized.
+- Batches run in submission order with other tasks on `stream`.
+
+#### Warning
+
+- The partial-execution warning of [axclrtMemcpyBatch](#axclrtMemcpyBatch) applies to the error reported by the synchronization.
+- A FAILED return does not mean the batch was not submitted: the request may already have reached the Device, and the copy may still run. Both memory ranges of every segment must stay valid, and the CPU must leave the Host side alone, until `stream` is synchronized exactly as after a successful return.
+
+#### Remark
+
+- [axclrtMemcpyBatch](#axclrtMemcpyBatch)
 - [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream)
 
 <br>

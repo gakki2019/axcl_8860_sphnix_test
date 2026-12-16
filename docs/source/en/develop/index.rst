@@ -1,7 +1,7 @@
 Development
 =========================
 
-This section collects architecture notes and language-specific development interfaces.
+This section covers architecture notes, build guides, C and Python development APIs, command-line tools, and driver debugging guides.
 
 .. toctree::
 	:maxdepth: 2

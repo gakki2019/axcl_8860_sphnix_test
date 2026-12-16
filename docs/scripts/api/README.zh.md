@@ -163,6 +163,7 @@ Python 模式直接读取仓库中 `python/axcl/` 的公开绑定、函数签名
 
 页面复用 C API 的 Markdown 渲染逻辑，中英文使用对应语言的编号标题。
 Python 参数表展示名称、实际类型和说明；参数类型、默认值及返回类型取自当前绑定，返回项说明取自 docstring。
+`.. note::` 指令单独提取到“说明”小节，并转换为 MyST 提示块，保留段落和列表。
 “函数”小节先展示 Python 调用，再以“C++ 原型”展示 docstring 原型表中的 C 接口声明。
 Python 调用使用实际公开导出路径。
 缺失的原型记录到 `source_issues`，不会根据 Python 签名猜测 C 原型。

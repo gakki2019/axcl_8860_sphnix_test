@@ -3,10 +3,12 @@
 ## Index
 
 - [axclrtCreateEvent](#axclrtCreateEvent): Create an Event with timing enabled on the device associated with the current Context.
-- [axclrtCreateEventWithFlags](#axclrtCreateEventWithFlags): Create an Event on the device associated with the current Context according to the specified timing flags.
+- [axclrtCreateEventWithFlags](#axclrtCreateEventWithFlags): Create an Event on the device associated with the current Context according to the specified flags.
 - [axclrtDestroyEvent](#axclrtDestroyEvent): Destroy an Event created by [axclrtCreateEvent](#axclrtCreateEvent) or [axclrtCreateEventWithFlags](#axclrtCreateEventWithFlags).
 - [axclrtEventElapsedTime](#axclrtEventElapsedTime): Calculate the elapsed device time between the latest records of two Events.
 - [axclrtEventQuery](#axclrtEventQuery): Query the completion status of tasks captured by an Event without blocking the Host thread.
+- [axclrtIpcGetEventHandle](#axclrtIpcGetEventHandle): Export an IPC Event credential for another process on the same device.
+- [axclrtIpcOpenEventHandle](#axclrtIpcOpenEventHandle): Import an IPC Event on the same device as the exporter.
 - [axclrtRecordEvent](#axclrtRecordEvent): Asynchronously submit an Event record point to the specified Stream.
 - [axclrtStreamWaitEvent](#axclrtStreamWaitEvent): Asynchronously submit an Event wait point to the specified Stream so that the Stream continues only after the Event is signaled.
 - [axclrtStreamWaitEventWithTimeout](#axclrtStreamWaitEventWithTimeout): Asynchronously submit an Event wait point with a timeout to the specified Stream.
@@ -60,7 +62,7 @@ AXCL_EXPORT axclError axclrtCreateEvent(axclrtEvent *event);
 
 ### axclrtCreateEventWithFlags
 
-Create an Event on the device associated with the current Context according to the specified timing flags.
+Create an Event on the device associated with the current Context according to the specified flags.
 
 #### Function
 
@@ -73,7 +75,7 @@ AXCL_EXPORT axclError axclrtCreateEventWithFlags(axclrtEvent *event, uint32_t fl
 | Name | Direction | Description |
 |---|---|---|
 | event | out | Receives the created Event handle on success. Must not be NULL. |
-| flags | in | Must be [AXCL_EVENT_DEFAULT](reference/macro.md#AXCL_EVENT_DEFAULT) or [AXCL_EVENT_DISABLE_TIMING](reference/macro.md#AXCL_EVENT_DISABLE_TIMING). |
+| flags | in | Must be [AXCL_EVENT_DEFAULT](reference/macro.md#AXCL_EVENT_DEFAULT), [AXCL_EVENT_DISABLE_TIMING](reference/macro.md#AXCL_EVENT_DISABLE_TIMING), or [AXCL_EVENT_IPC](reference/macro.md#AXCL_EVENT_IPC). |
 
 #### Returns
 
@@ -84,6 +86,7 @@ AXCL_EXPORT axclError axclrtCreateEventWithFlags(axclrtEvent *event, uint32_t fl
 
 - [AXCL_EVENT_DEFAULT](reference/macro.md#AXCL_EVENT_DEFAULT) records timestamps for [axclrtEventElapsedTime](#axclrtEventElapsedTime).
 - [AXCL_EVENT_DISABLE_TIMING](reference/macro.md#AXCL_EVENT_DISABLE_TIMING) does not record timestamps. An Event created with this flag cannot be used for elapsed-time measurement.
+- AXCL_EVENT_IPC enables sharing between processes on the same device and disables timing. Record, Wait, Query, Sync and Destroy retain ordinary Event ordering and response semantics. Each imported Event counts toward that process's Event limit and must be destroyed separately.
 - The calling thread must have a current Context, and its device must be active. The Event belongs to that device.
 - When the Event is no longer needed, destroy it with [axclrtDestroyEvent](#axclrtDestroyEvent) before releasing its owning device.
 - A process can hold at most 1024 Events that have not been destroyed on one device, counted across all Contexts of that device. Beyond that this function fails; destroying an Event frees its place at once.
@@ -217,6 +220,64 @@ AXCL_EXPORT axclError axclrtEventQuery(axclrtEvent event, axclrtEventStatus *sta
 
 <br>
 
+<a id="axclrtIpcGetEventHandle"></a>
+
+### axclrtIpcGetEventHandle
+
+Export an IPC Event credential for another process on the same device.
+
+#### Function
+
+```c
+AXCL_EXPORT axclError axclrtIpcGetEventHandle(axclrtEvent event, axclrtIpcEventHandle *handle);
+```
+
+#### Parameters
+
+| Name | Direction | Description |
+|---|---|---|
+| event | in | Event created with AXCL_EVENT_IPC, or imported with axclrtIpcOpenEventHandle. |
+| handle | out | Receives the opaque credential; must not be NULL. |
+
+#### Returns
+
+- `AXCL_SUCC`: Success; other values indicate failure.
+
+#### Note
+
+Create with AXCL_EVENT_IPC, export once during setup and transfer all 64 credential bytes unchanged through an application-managed file or socket. Keep the Event open until the peer has opened it. Record returns after sending the request, as for ordinary Events; before notifying the peer to wait, confirm that the Worker has processed Record (for example with a synchronous axclrtEventQuery or axclrtDestroyEvent call, which does not wait for device work to finish).
+
+<br>
+
+<a id="axclrtIpcOpenEventHandle"></a>
+
+### axclrtIpcOpenEventHandle
+
+Import an IPC Event on the same device as the exporter.
+
+#### Function
+
+```c
+AXCL_EXPORT axclError axclrtIpcOpenEventHandle(axclrtIpcEventHandle handle, axclrtEvent *event);
+```
+
+#### Parameters
+
+| Name | Direction | Description |
+|---|---|---|
+| handle | in | Complete 64-byte credential received from the exporter, passed by value. There is no NULL-handle form for this parameter. |
+| event | out | Receives the importing process's local Event; must not be NULL. |
+
+#### Returns
+
+- `AXCL_SUCC`: Success; other values indicate failure.
+
+#### Note
+
+Initialize AXCL and select the same device in each process. Open each handle once during setup; after the producer publishes a record, submit StreamWaitEvent before the consumer's work, synchronize the Stream, and destroy the local Event when done. An importer may also Record on its imported Event so the creator can wait using its original handle without exporting or opening again; an already submitted wait keeps its old record. Destroying either process's Event does not invalidate an existing peer reference or an accepted wait. Open fails after the last Event reference closes; keep an Event open until every intended importer has opened it. Closing an Event does not cancel queued records.
+
+<br>
+
 <a id="axclrtRecordEvent"></a>
 
 ### axclrtRecordEvent
@@ -289,6 +350,7 @@ AXCL_EXPORT axclError axclrtStreamWaitEvent(axclrtStream stream, axclrtEvent eve
 
 - `stream` and `event` must belong to the same device; otherwise this function fails.
 - The wait point refers to the Event's latest record at the time of submission. A later record of the Event does not change it.
+- For IPC Events, the snapshot is taken when the Device processes the request, not at Host API entry. Concurrent Record and Wait calls from different processes have no fixed ordering unless the application establishes one. Once captured, the wait target is not changed by subsequent records.
 - No wait point is inserted if the Event has never been recorded or if its latest record has already ended. A record that has not ended yet is waited for even if it is on `stream` itself.
 - A successful return means only that the wait point was submitted. This function does not block the Host thread. After the specified Stream reaches the wait point, subsequent tasks cannot continue until the record ends.
 - A record that ends without executing, because it was rejected or its Stream was destroyed, also releases the wait point. The failure is reported by the recording Stream, not by `stream`.
@@ -368,6 +430,7 @@ AXCL_EXPORT axclError axclrtSynchronizeEvent(axclrtEvent event);
 #### Note
 
 - Waits for the Event's latest record at the time of the call. Returns immediately if the Event has never been recorded or that record has already ended.
+- For IPC Events, the snapshot and concurrent Record ordering follow [axclrtStreamWaitEvent](#axclrtStreamWaitEvent).
 - Multiple Host threads may synchronize on the same Event at the same time.
 - Unlike this function, [axclrtStreamWaitEvent](#axclrtStreamWaitEvent) does not block the Host thread. It inserts a wait point into the specified Stream.
 
@@ -408,6 +471,7 @@ AXCL_EXPORT axclError axclrtSynchronizeEventWithTimeout(axclrtEvent event, int32
 - The timeout counts from the call, including the time to send the request to the Device. A timeout of 0 only queries the status once.
 - If the latest record does not end within the timeout, this function fails.
 - A timeout does not modify or destroy the Event; the caller may call this function again to keep waiting.
+- For IPC Events, the snapshot and concurrent Record ordering follow [axclrtStreamWaitEvent](#axclrtStreamWaitEvent).
 - Multiple Host threads may synchronize on the same Event at the same time.
 - Unlike this function, [axclrtStreamWaitEvent](#axclrtStreamWaitEvent) does not block the Host thread. It inserts a wait point into the specified Stream.
 

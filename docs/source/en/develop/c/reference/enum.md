@@ -199,6 +199,68 @@ typedef enum axCclScalarResidence {
 
 <br>
 
+<a id="axShmemInitFlag"></a>
+
+## axShmemInitFlag
+
+Feature flags for the flags field of [axShmemInitAttr](struct.md#axShmemInitAttr).
+
+```c
+typedef enum axShmemInitFlag {
+    AX_SHMEM_INIT_FLAG_NONE = 0,                      /**< Default behavior: create both memory and signal heaps. */
+    AX_SHMEM_INIT_FLAG_DISABLE_SIGNALHEAP = (1u << 0), /**< Skip the hardware signal heap. Large RMA uses one DMA lane because dual-lane completion requires reserved signal slots. */
+} axShmemInitFlag;
+```
+
+### Values
+
+| Symbol | Value | Description |
+|---|---|---|
+| <a id="AX_SHMEM_INIT_FLAG_NONE"></a>AX_SHMEM_INIT_FLAG_NONE | 0 | Default behavior: create both memory and signal heaps. |
+| <a id="AX_SHMEM_INIT_FLAG_DISABLE_SIGNALHEAP"></a>AX_SHMEM_INIT_FLAG_DISABLE_SIGNALHEAP | (1u << 0) | Skip the hardware signal heap. Large RMA uses one DMA lane because dual-lane completion requires reserved signal slots. |
+
+<br>
+
+<a id="axShmemSignalCmp"></a>
+
+## axShmemSignalCmp
+
+Hardware signal wait comparison conditions.
+
+```c
+typedef enum axShmemSignalCmp {
+    AX_SHMEM_CMP_GE = 0,     /**< Block the stream until local `sig[idx] >= cmpVal`. */
+} axShmemSignalCmp;
+```
+
+### Values
+
+| Symbol | Value | Description |
+|---|---|---|
+| <a id="AX_SHMEM_CMP_GE"></a>AX_SHMEM_CMP_GE | 0 | Block the stream until local sig[idx] >= cmpVal. |
+
+<br>
+
+<a id="axShmemSignalOp"></a>
+
+## axShmemSignalOp
+
+Hardware signal update operators.
+
+```c
+typedef enum axShmemSignalOp {
+    AX_SHMEM_SIGNAL_SET = 0, /**< Write 16-bit `sigValue` to target `sig[idx]`. */
+} axShmemSignalOp;
+```
+
+### Values
+
+| Symbol | Value | Description |
+|---|---|---|
+| <a id="AX_SHMEM_SIGNAL_SET"></a>AX_SHMEM_SIGNAL_SET | 0 | Write 16-bit sigValue to target sig[idx]. |
+
+<br>
+
 <a id="axclrtDevAttr"></a>
 
 ## axclrtDevAttr
@@ -222,6 +284,9 @@ typedef enum axclrtDevAttr {
     AXCL_DEVICE_ATTR_PCIE_MAX_WIDTH,          /*!< PCIe maximum link width (e.g. 8 for x8). */
     AXCL_DEVICE_ATTR_PCIE_CUR_SPEED,          /*!< PCIe current link speed in MT/s (e.g. 8000 for 8.0 GT/s). */
     AXCL_DEVICE_ATTR_PCIE_CUR_WIDTH,          /*!< PCIe current link width (e.g. 4 for x4). */
+    AXCL_DEVICE_ATTR_CARD_ID,                 /*!< Physical card ID reported by the driver (chips connected over C2C share one card);
+                                                   @ref AXCL_INVALID_CARD_ID if unknown. */
+    AXCL_DEVICE_ATTR_C2C_CHIP_ID,             /*!< C2C chip ID of the device on its card; @ref AXCL_INVALID_C2C_CHIP_ID if unknown. */
     AXCL_DEVICE_ATTR_BUTT                     /*!< Upper boundary of valid device attributes. */
 } axclrtDevAttr;
 ```
@@ -245,6 +310,8 @@ typedef enum axclrtDevAttr {
 | <a id="AXCL_DEVICE_ATTR_PCIE_MAX_WIDTH"></a>AXCL_DEVICE_ATTR_PCIE_MAX_WIDTH | - | PCIe maximum link width (e.g. 8 for x8). |
 | <a id="AXCL_DEVICE_ATTR_PCIE_CUR_SPEED"></a>AXCL_DEVICE_ATTR_PCIE_CUR_SPEED | - | PCIe current link speed in MT/s (e.g. 8000 for 8.0 GT/s). |
 | <a id="AXCL_DEVICE_ATTR_PCIE_CUR_WIDTH"></a>AXCL_DEVICE_ATTR_PCIE_CUR_WIDTH | - | PCIe current link width (e.g. 4 for x4). |
+| <a id="AXCL_DEVICE_ATTR_CARD_ID"></a>AXCL_DEVICE_ATTR_CARD_ID | - | Physical card ID reported by the driver (chips connected over C2C share one card); [AXCL_INVALID_CARD_ID](macro.md#AXCL_INVALID_CARD_ID) if unknown. |
+| <a id="AXCL_DEVICE_ATTR_C2C_CHIP_ID"></a>AXCL_DEVICE_ATTR_C2C_CHIP_ID | - | C2C chip ID of the device on its card; [AXCL_INVALID_C2C_CHIP_ID](macro.md#AXCL_INVALID_C2C_CHIP_ID) if unknown. |
 | <a id="AXCL_DEVICE_ATTR_BUTT"></a>AXCL_DEVICE_ATTR_BUTT | - | Upper boundary of valid device attributes. |
 
 <br>
@@ -319,58 +386,6 @@ typedef enum axclrtEngineDataLayout {
 
 <br>
 
-<a id="axclrtEngineDataType"></a>
-
-## axclrtEngineDataType
-
-Tensor data type definition.
-
-```c
-typedef enum axclrtEngineDataType {
-    AXCL_DATA_TYPE_NONE = 0,    /*!< Unspecified tensor data type. */
-    AXCL_DATA_TYPE_INT4 = 1,    /*!< Signed 4-bit integer. */
-    AXCL_DATA_TYPE_UINT4 = 2,   /*!< Unsigned 4-bit integer. */
-    AXCL_DATA_TYPE_INT8 = 3,    /*!< Signed 8-bit integer. */
-    AXCL_DATA_TYPE_UINT8 = 4,   /*!< Unsigned 8-bit integer. */
-    AXCL_DATA_TYPE_INT16 = 5,   /*!< Signed 16-bit integer. */
-    AXCL_DATA_TYPE_UINT16 = 6,  /*!< Unsigned 16-bit integer. */
-    AXCL_DATA_TYPE_INT32 = 7,   /*!< Signed 32-bit integer. */
-    AXCL_DATA_TYPE_UINT32 = 8,  /*!< Unsigned 32-bit integer. */
-    AXCL_DATA_TYPE_INT64 = 9,   /*!< Signed 64-bit integer. */
-    AXCL_DATA_TYPE_UINT64 = 10, /*!< Unsigned 64-bit integer. */
-    AXCL_DATA_TYPE_FP4 = 11,    /*!< 4-bit floating-point value. */
-    AXCL_DATA_TYPE_FP8 = 12,    /*!< 8-bit floating-point value. */
-    AXCL_DATA_TYPE_FP16 = 13,   /*!< IEEE 754 half-precision floating-point value. */
-    AXCL_DATA_TYPE_BF16 = 14,   /*!< Brain floating-point 16-bit value. */
-    AXCL_DATA_TYPE_FP32 = 15,   /*!< IEEE 754 single-precision floating-point value. */
-    AXCL_DATA_TYPE_FP64 = 16,   /*!< IEEE 754 double-precision floating-point value. */
-} axclrtEngineDataType;
-```
-
-### Values
-
-| Symbol | Value | Description |
-|---|---|---|
-| <a id="AXCL_DATA_TYPE_NONE"></a>AXCL_DATA_TYPE_NONE | 0 | Unspecified tensor data type. |
-| <a id="AXCL_DATA_TYPE_INT4"></a>AXCL_DATA_TYPE_INT4 | 1 | Signed 4-bit integer. |
-| <a id="AXCL_DATA_TYPE_UINT4"></a>AXCL_DATA_TYPE_UINT4 | 2 | Unsigned 4-bit integer. |
-| <a id="AXCL_DATA_TYPE_INT8"></a>AXCL_DATA_TYPE_INT8 | 3 | Signed 8-bit integer. |
-| <a id="AXCL_DATA_TYPE_UINT8"></a>AXCL_DATA_TYPE_UINT8 | 4 | Unsigned 8-bit integer. |
-| <a id="AXCL_DATA_TYPE_INT16"></a>AXCL_DATA_TYPE_INT16 | 5 | Signed 16-bit integer. |
-| <a id="AXCL_DATA_TYPE_UINT16"></a>AXCL_DATA_TYPE_UINT16 | 6 | Unsigned 16-bit integer. |
-| <a id="AXCL_DATA_TYPE_INT32"></a>AXCL_DATA_TYPE_INT32 | 7 | Signed 32-bit integer. |
-| <a id="AXCL_DATA_TYPE_UINT32"></a>AXCL_DATA_TYPE_UINT32 | 8 | Unsigned 32-bit integer. |
-| <a id="AXCL_DATA_TYPE_INT64"></a>AXCL_DATA_TYPE_INT64 | 9 | Signed 64-bit integer. |
-| <a id="AXCL_DATA_TYPE_UINT64"></a>AXCL_DATA_TYPE_UINT64 | 10 | Unsigned 64-bit integer. |
-| <a id="AXCL_DATA_TYPE_FP4"></a>AXCL_DATA_TYPE_FP4 | 11 | 4-bit floating-point value. |
-| <a id="AXCL_DATA_TYPE_FP8"></a>AXCL_DATA_TYPE_FP8 | 12 | 8-bit floating-point value. |
-| <a id="AXCL_DATA_TYPE_FP16"></a>AXCL_DATA_TYPE_FP16 | 13 | IEEE 754 half-precision floating-point value. |
-| <a id="AXCL_DATA_TYPE_BF16"></a>AXCL_DATA_TYPE_BF16 | 14 | Brain floating-point 16-bit value. |
-| <a id="AXCL_DATA_TYPE_FP32"></a>AXCL_DATA_TYPE_FP32 | 15 | IEEE 754 single-precision floating-point value. |
-| <a id="AXCL_DATA_TYPE_FP64"></a>AXCL_DATA_TYPE_FP64 | 16 | IEEE 754 double-precision floating-point value. |
-
-<br>
-
 <a id="axclrtEngineModelKind"></a>
 
 ## axclrtEngineModelKind
@@ -381,7 +396,7 @@ Model core-count classification.
 typedef enum axclrtEngineModelKind {
     AXCL_MODEL_TYPE_1CORE = 0,  /*!< Model compiled for one NPU core. */
     AXCL_MODEL_TYPE_2CORE = 1,  /*!< Model compiled for two NPU cores. */
-    AXCL_MODEL_TYPE_3CORE = 2,  /*!< Model compiled for three NPU cores. */
+    AXCL_MODEL_TYPE_3CORE = 2,  /*!< Model compiled for three NPU cores. Unsupported on AX8860. */
 } axclrtEngineModelKind;
 ```
 
@@ -391,7 +406,59 @@ typedef enum axclrtEngineModelKind {
 |---|---|---|
 | <a id="AXCL_MODEL_TYPE_1CORE"></a>AXCL_MODEL_TYPE_1CORE | 0 | Model compiled for one NPU core. |
 | <a id="AXCL_MODEL_TYPE_2CORE"></a>AXCL_MODEL_TYPE_2CORE | 1 | Model compiled for two NPU cores. |
-| <a id="AXCL_MODEL_TYPE_3CORE"></a>AXCL_MODEL_TYPE_3CORE | 2 | Model compiled for three NPU cores. |
+| <a id="AXCL_MODEL_TYPE_3CORE"></a>AXCL_MODEL_TYPE_3CORE | 2 | Model compiled for three NPU cores. Unsupported on AX8860. |
+
+<br>
+
+<a id="axclrtEngineStreamAccessMode"></a>
+
+## axclrtEngineStreamAccessMode
+
+Access direction for Engine Stream IO buffers.
+
+```c
+typedef enum axclrtEngineStreamAccessMode {
+    AXCL_ENGINE_STREAM_ACCESS_READ       = 1, /*!< Read-only input. */
+    AXCL_ENGINE_STREAM_ACCESS_WRITE      = 2, /*!< Write-only output. */
+    AXCL_ENGINE_STREAM_ACCESS_READ_WRITE = 3, /*!< In-place read and write. */
+} axclrtEngineStreamAccessMode;
+```
+
+### Values
+
+| Symbol | Value | Description |
+|---|---|---|
+| <a id="AXCL_ENGINE_STREAM_ACCESS_READ"></a>AXCL_ENGINE_STREAM_ACCESS_READ | 1 | Read-only input. |
+| <a id="AXCL_ENGINE_STREAM_ACCESS_WRITE"></a>AXCL_ENGINE_STREAM_ACCESS_WRITE | 2 | Write-only output. |
+| <a id="AXCL_ENGINE_STREAM_ACCESS_READ_WRITE"></a>AXCL_ENGINE_STREAM_ACCESS_READ_WRITE | 3 | In-place read and write. |
+
+<br>
+
+<a id="axclrtEngineStreamMemType"></a>
+
+## axclrtEngineStreamMemType
+
+Memory type for Engine Stream IO buffers.
+
+```c
+typedef enum axclrtEngineStreamMemType {
+    AXCL_ENGINE_STREAM_MEM_AUTO            = 0, /*!< Resolve CACHED/UNCACHED automatically from RT Token-VA on Host. */
+    AXCL_ENGINE_STREAM_MEM_HOST            = 1, /*!< Host virtual-only memory (CPU backend only). */
+    AXCL_ENGINE_STREAM_MEM_SHARED_UNCACHED = 2, /*!< Shared uncached memory with both VA and PA. */
+    AXCL_ENGINE_STREAM_MEM_SHARED_CACHED   = 3, /*!< Shared cached memory with both VA and PA. */
+    AXCL_ENGINE_STREAM_MEM_DEVICE_ONLY     = 4, /*!< Device-only memory (reserved; unsupported on NPU admission). */
+} axclrtEngineStreamMemType;
+```
+
+### Values
+
+| Symbol | Value | Description |
+|---|---|---|
+| <a id="AXCL_ENGINE_STREAM_MEM_AUTO"></a>AXCL_ENGINE_STREAM_MEM_AUTO | 0 | Resolve CACHED/UNCACHED automatically from RT Token-VA on Host. |
+| <a id="AXCL_ENGINE_STREAM_MEM_HOST"></a>AXCL_ENGINE_STREAM_MEM_HOST | 1 | Host virtual-only memory (CPU backend only). |
+| <a id="AXCL_ENGINE_STREAM_MEM_SHARED_UNCACHED"></a>AXCL_ENGINE_STREAM_MEM_SHARED_UNCACHED | 2 | Shared uncached memory with both VA and PA. |
+| <a id="AXCL_ENGINE_STREAM_MEM_SHARED_CACHED"></a>AXCL_ENGINE_STREAM_MEM_SHARED_CACHED | 3 | Shared cached memory with both VA and PA. |
+| <a id="AXCL_ENGINE_STREAM_MEM_DEVICE_ONLY"></a>AXCL_ENGINE_STREAM_MEM_DEVICE_ONLY | 4 | Device-only memory (reserved; unsupported on NPU admission). |
 
 <br>
 
@@ -405,8 +472,8 @@ VNPU scheduling mode.
 typedef enum axclrtEngineVNpuKind {
     AXCL_VNPU_DISABLE = 0,     /*!< Disable VNPU mode. */
     AXCL_VNPU_ENABLE = 1,      /*!< Enable VNPU mode. */
-    AXCL_VNPU_BIG_LITTLE = 2,  /*!< Select the big-little VNPU mode. */
-    AXCL_VNPU_LITTLE_BIG = 3,  /*!< Select the little-big VNPU mode. */
+    AXCL_VNPU_BIG_LITTLE = 2,  /*!< Select the big-little VNPU mode. Unsupported on AX8860. */
+    AXCL_VNPU_LITTLE_BIG = 3,  /*!< Select the little-big VNPU mode. Unsupported on AX8860. */
 } axclrtEngineVNpuKind;
 ```
 
@@ -416,8 +483,8 @@ typedef enum axclrtEngineVNpuKind {
 |---|---|---|
 | <a id="AXCL_VNPU_DISABLE"></a>AXCL_VNPU_DISABLE | 0 | Disable VNPU mode. |
 | <a id="AXCL_VNPU_ENABLE"></a>AXCL_VNPU_ENABLE | 1 | Enable VNPU mode. |
-| <a id="AXCL_VNPU_BIG_LITTLE"></a>AXCL_VNPU_BIG_LITTLE | 2 | Select the big-little VNPU mode. |
-| <a id="AXCL_VNPU_LITTLE_BIG"></a>AXCL_VNPU_LITTLE_BIG | 3 | Select the little-big VNPU mode. |
+| <a id="AXCL_VNPU_BIG_LITTLE"></a>AXCL_VNPU_BIG_LITTLE | 2 | Select the big-little VNPU mode. Unsupported on AX8860. |
+| <a id="AXCL_VNPU_LITTLE_BIG"></a>AXCL_VNPU_LITTLE_BIG | 3 | Select the little-big VNPU mode. Unsupported on AX8860. |
 
 <br>
 

@@ -152,6 +152,8 @@ are recorded in `docs/build/api/python/summary.json`. English pages retain sourc
 descriptions. Chinese Markdown under `docs/source/zh/develop/python/reference/` is
 maintained separately, like the Chinese C/C++ documentation, and is never overwritten
 or deleted by this generator. Both languages cover public functions, not standalone constants or ctypes types.
+`.. note::` directives are extracted into the Note section as MyST admonitions, preserving paragraphs and lists.
+
 Actual Python signatures supply parameter types and defaults; docstrings supply
 descriptions, return items and examples. Python calls appear before C++ prototypes.
 Missing or truncated descriptions and

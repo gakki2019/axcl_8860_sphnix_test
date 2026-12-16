@@ -37,11 +37,13 @@
 - [axcl.rt.engine_destroy_io_info_v2](#axcl.rt.engine_destroy_io_info_v2): Release a raw metadata pointer obtained directly from the C API.
 - [axcl.rt.engine_execute_v2](#axcl.rt.engine_execute_v2): Execute complete IO bindings in one C call, without CreateIO or per-buffer setters.
 - [axcl.rt.engine_execute_async_v2](#axcl.rt.engine_execute_async_v2): Submit complete IO bindings once; completion/errors are observed by Stream synchronization.
-- [axcl.rt.engine_init](#axcl.rt.engine_init): Initialize Engine on the device associated with the calling thread's current Context.
+- [axcl.rt.engine_run_async](#axcl.rt.engine_run_async): Asynchronously submit a model inference on an ordered Runtime Stream without an Engine Context.
+- [axcl.rt.engine_init](#axcl.rt.engine_init): Deprecated compatibility no-op; Engine is initialized automatically by the device worker.
 - [axcl.rt.engine_get_vnpu_kind](#axcl.rt.engine_get_vnpu_kind): Get the VNPU mode of Engine on the current Context's device.
-- [axcl.rt.engine_finalize](#axcl.rt.engine_finalize): Deinitialize Engine on the device associated with the current Context.
+- [axcl.rt.engine_finalize](#axcl.rt.engine_finalize): Deprecated compatibility no-op; Engine is deinitialized automatically by the device worker.
 - [axcl.rt.engine_load_from_file](#axcl.rt.engine_load_from_file): Load an offline model from a Host file into Engine on the current device.
 - [axcl.rt.engine_load_from_mem](#axcl.rt.engine_load_from_mem): Load an offline model from Device memory into Engine on the current device.
+- [axcl.rt.engine_load_from_host_mem](#axcl.rt.engine_load_from_host_mem): Load an offline model from Host memory into Engine on the current device.
 - [axcl.rt.engine_unload](#axcl.rt.engine_unload): Unload a model from Engine on the current device.
 - [axcl.rt.engine_get_model_compiler_version](#axcl.rt.engine_get_model_compiler_version): Get the compiler toolchain version stored in a loaded model.
 - [axcl.rt.engine_set_affinity](#axcl.rt.engine_set_affinity): Set the NPU-core affinity mask of a loaded model.
@@ -86,6 +88,8 @@
 - [axcl.rt.engine_execute](#axcl.rt.engine_execute): Execute model inference synchronously on the current runtime Context's default Stream.
 - [axcl.rt.engine_execute_async](#axcl.rt.engine_execute_async): Submit a model inference task to a Stream.
 - [axcl.rt.create_event](#axcl.rt.create_event): Create an Event with timing enabled on the device associated with the current Context.
+- [axcl.rt.ipc_get_event_handle](#axcl.rt.ipc_get_event_handle): Export an IPC Event credential: `handle, ret = axcl.rt.ipc_get_event_handle(event)`.
+- [axcl.rt.ipc_open_event_handle](#axcl.rt.ipc_open_event_handle): Import a credential: `event, ret = axcl.rt.ipc_open_event_handle(handle)`.
 - [axcl.rt.destroy_event](#axcl.rt.destroy_event): Destroy an Event created by axclrtCreateEvent or axclrtCreateEventWithFlags.
 - [axcl.rt.record_event](#axcl.rt.record_event): Asynchronously submit an Event record point to the specified Stream.
 - [axcl.rt.stream_wait_event](#axcl.rt.stream_wait_event): Asynchronously submit an Event wait point to the specified Stream so that the Stream continues only after the Event is signaled.
@@ -114,6 +118,8 @@
 - [axcl.rt.memcmp_async](#axcl.rt.memcmp_async): Asynchronously submit a comparison of two Device memory ranges to a specified Stream.
 - [axcl.rt.memcpy2d](#axcl.rt.memcpy2d): Synchronously copy a 2D rectangle between Host and Device memory.
 - [axcl.rt.memcpy2d_async](#axcl.rt.memcpy2d_async): Asynchronously submit a 2D rectangle copy between Host and Device memory to a specified Stream.
+- [axcl.rt.memcpy_batch](#axcl.rt.memcpy_batch): Copy many independent memory segments between Host and Device in one call.
+- [axcl.rt.memcpy_batch_async](#axcl.rt.memcpy_batch_async): Asynchronously submit a batch of independent memory copies to a specified Stream.
 - [axcl.rt.mem_get_address_range](#axcl.rt.mem_get_address_range): Get the base handle and size of an allocation or external registration managed by AXCL runtime.
 - [axcl.rt.mem_get_dev_addr](#axcl.rt.mem_get_dev_addr): Export underlying device physical and virtual addresses from a device memory handle.
 - [axcl.rt.mem_map_dev_addr](#axcl.rt.mem_map_dev_addr): Register external device memory as a temporary mapped device pointer.
@@ -586,6 +592,9 @@ axclError axclrtDestroyContext(axclrtContext context);
 #### 2.11.3. Returns
 
 - `ret`: *int* — The Context was destroyed and its device activation reference was released successfully. Failure.
+
+If the device reports a failure while destroying the default Stream or the Context, return that error.
+If Context destruction fails after its default Stream has been destroyed, the default Stream is not restored.
 
 #### 2.11.4. Note
 
@@ -1524,9 +1533,11 @@ Output Tokens supply cached flags during address resolution. Free RT-owned memor
 through RT. Native rejects output Tokens without Device VA; the error is reported
 on synchronization.
 Requires the matching aggregate-aware Worker.
-Native RunAsync supports only single-group models. Later Stream commands may run
-before inference finishes: use record_event + stream_wait_event before dependent
-copies, or synchronize on Host. Event completion does not imply inference success;
+Native RunAsync supports only single-group models. Other commands on the same Stream,
+such as an output copy, wait on the Device until every earlier inference has finished;
+consecutive engine_execute_async_v2 calls stay in flight together. A command on another
+Stream that reads the outputs still needs record_event + stream_wait_event, and Host
+reads still wait for the copy. Event completion does not imply inference success;
 check synchronize_stream (or synchronize_device for the default Stream).
 If the Device cannot obtain its Context or Stream for the request, for example because
 it is out of resources, the request is discarded without running and no error is
@@ -1572,13 +1583,66 @@ ret = axcl.rt.engine_execute_async_v2(model_id, context_id, group, io, stream)
 
 <br>
 
-<a id="axcl.rt.engine_init"></a>
+<a id="axcl.rt.engine_run_async"></a>
 
-### 2.34. axcl.rt.engine_init
+### 2.34. axcl.rt.engine_run_async
 
-Initialize Engine on the device associated with the calling thread's current Context.
+Asynchronously submit a model inference on an ordered Runtime Stream without an Engine Context.
+
+The Worker lazily creates and binds a Native Engine Stream 1:1 to `stream` on the first
+call, keeping legacy and memory-only streams unaffected. Do not mix `engine_run_async` and
+legacy context-based calls (`engine_execute_async_v2`) on the same Stream, and destroy every
+Stream used with `engine_run_async` via `destroy_stream` before destroying its Context or
+releasing the device.
+Descriptors (`io` and `options`) are serialized before return and may be reused; Device
+buffers and `model_id` must remain valid until the Stream is synchronized.
 
 #### 2.34.1. Function
+
+**Python Call**
+
+```python
+ret = axcl.rt.engine_run_async(model_id, io, options=None, stream=None)
+```
+
+**C++ Prototype**
+
+```cpp
+axclError axclrtEngineRunAsync(uint64_t modelId, const AX_ENGINE_IO_T *io, const axclrtEngineStreamRunOptions *options, axclrtStream stream);
+```
+
+#### 2.34.2. Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| model_id | int | Loaded model ID. |
+| io | Unannotated | Complete IO descriptor with RT Token-VAs (`phy_addr=0`), in the same format as `engine_execute_v2`. |
+| options | Unannotated | Optional per-submission attributes and shape-group options: `None` for defaults (group 0, READ inputs, WRITE outputs, memory attributes resolved from Token-VAs), a dictionary, `axclrtEngineStreamRunOptions`, or a pointer to that structure. Default: `None`. |
+| stream | int &#124; None | Explicit Runtime Stream created by `create_stream` (must not be `None`). Default: `None`. |
+
+#### 2.34.3. Returns
+
+- `ret`: *int* — The inference request was submitted asynchronously. Failure.
+
+#### 2.34.4. Note
+
+Return type: `int`.
+
+#### 2.34.5. Example
+
+```python
+ret = axcl.rt.engine_run_async(model_id, io, None, stream)
+```
+
+<br>
+
+<a id="axcl.rt.engine_init"></a>
+
+### 2.35. axcl.rt.engine_init
+
+Deprecated compatibility no-op; Engine is initialized automatically by the device worker.
+
+#### 2.35.1. Function
 
 **Python Call**
 
@@ -1592,21 +1656,21 @@ ret = axcl.rt.engine_init(npu_kind)
 axclError axclrtEngineInit(axclrtEngineVNpuKind npuKind);
 ```
 
-#### 2.34.2. Parameters
+#### 2.35.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
-| npu_kind | int | VNPU mode used to initialize the device Engine. |
+| npu_kind | int | Ignored. The device worker initializes Engine automatically with AXCL_VNPU_DISABLE (0). |
 
-#### 2.34.3. Returns
+#### 2.35.3. Returns
 
-- `ret`: *int* — Engine was initialized successfully. Failure.
+- `ret`: *int* — Always returns AXCL_SUCC. Deprecated compatibility no-op retained for source and binary compatibility; no request is sent to the Device.
 
-#### 2.34.4. Note
+#### 2.35.4. Note
 
 Return type: `int`.
 
-#### 2.34.5. Example
+#### 2.35.5. Example
 
 ```python
 ret = axcl.rt.engine_init(npu_kind)
@@ -1616,11 +1680,11 @@ ret = axcl.rt.engine_init(npu_kind)
 
 <a id="axcl.rt.engine_get_vnpu_kind"></a>
 
-### 2.35. axcl.rt.engine_get_vnpu_kind
+### 2.36. axcl.rt.engine_get_vnpu_kind
 
 Get the VNPU mode of Engine on the current Context's device.
 
-#### 2.35.1. Function
+#### 2.36.1. Function
 
 **Python Call**
 
@@ -1634,20 +1698,20 @@ npu_kind, ret = axcl.rt.engine_get_vnpu_kind()
 axclError axclrtEngineGetVNpuKind(axclrtEngineVNpuKind *npuKind);
 ```
 
-#### 2.35.2. Parameters
+#### 2.36.2. Parameters
 
 N/A
 
-#### 2.35.3. Returns
+#### 2.36.3. Returns
 
 - `npu_kind`: *int* — Receives the initialized VNPU mode.
 - `ret`: *int* — The VNPU mode was returned successfully. Failure.
 
-#### 2.35.4. Note
+#### 2.36.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.35.5. Example
+#### 2.36.5. Example
 
 ```python
 npu_kind, ret = axcl.rt.engine_get_vnpu_kind()
@@ -1657,11 +1721,11 @@ npu_kind, ret = axcl.rt.engine_get_vnpu_kind()
 
 <a id="axcl.rt.engine_finalize"></a>
 
-### 2.36. axcl.rt.engine_finalize
+### 2.37. axcl.rt.engine_finalize
 
-Deinitialize Engine on the device associated with the current Context.
+Deprecated compatibility no-op; Engine is deinitialized automatically by the device worker.
 
-#### 2.36.1. Function
+#### 2.37.1. Function
 
 **Python Call**
 
@@ -1675,19 +1739,19 @@ ret = axcl.rt.engine_finalize()
 axclError axclrtEngineFinalize(void);
 ```
 
-#### 2.36.2. Parameters
+#### 2.37.2. Parameters
 
 N/A
 
-#### 2.36.3. Returns
+#### 2.37.3. Returns
 
-- `ret`: *int* — Engine was deinitialized successfully. Failure.
+- `ret`: *int* — Always returns AXCL_SUCC. Deprecated compatibility no-op retained for source and binary compatibility; no request is sent to the Device.
 
-#### 2.36.4. Note
+#### 2.37.4. Note
 
 Return type: `int`.
 
-#### 2.36.5. Example
+#### 2.37.5. Example
 
 ```python
 ret = axcl.rt.engine_finalize()
@@ -1697,11 +1761,11 @@ ret = axcl.rt.engine_finalize()
 
 <a id="axcl.rt.engine_load_from_file"></a>
 
-### 2.37. axcl.rt.engine_load_from_file
+### 2.38. axcl.rt.engine_load_from_file
 
 Load an offline model from a Host file into Engine on the current device.
 
-#### 2.37.1. Function
+#### 2.38.1. Function
 
 **Python Call**
 
@@ -1715,55 +1779,11 @@ model_id, ret = axcl.rt.engine_load_from_file(model_path)
 axclError axclrtEngineLoadFromFile(const char *modelPath, uint64_t *modelId);
 ```
 
-#### 2.37.2. Parameters
-
-| Name | Type | Description |
-|---|---|---|
-| model_path | str &#124; bytes &#124; None | Path to a readable regular model file on the Host. |
-
-#### 2.37.3. Returns
-
-- `model_id`: *int* — Receives the model ID used by subsequent Engine APIs.
-- `ret`: *int* — The model was loaded successfully. Failure.
-
-#### 2.37.4. Note
-
-Return type: `tuple[int, int]`.
-
-#### 2.37.5. Example
-
-```python
-model_id, ret = axcl.rt.engine_load_from_file(model_path)
-```
-
-<br>
-
-<a id="axcl.rt.engine_load_from_mem"></a>
-
-### 2.38. axcl.rt.engine_load_from_mem
-
-Load an offline model from Device memory into Engine on the current device.
-
-#### 2.38.1. Function
-
-**Python Call**
-
-```python
-model_id, ret = axcl.rt.engine_load_from_mem(model, model_size)
-```
-
-**C++ Prototype**
-
-```cpp
-axclError axclrtEngineLoadFromMem(const void *model, uint64_t modelSize, uint64_t *modelId);
-```
-
 #### 2.38.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
-| model | int &#124; None | Device memory handle containing the model data. |
-| model_size | int | Model data size in bytes. Must be greater than 0. |
+| model_path | str &#124; bytes &#124; None | Path to a readable regular model file on the Host. |
 
 #### 2.38.3. Returns
 
@@ -1777,18 +1797,115 @@ Return type: `tuple[int, int]`.
 #### 2.38.5. Example
 
 ```python
+model_id, ret = axcl.rt.engine_load_from_file(model_path)
+```
+
+<br>
+
+<a id="axcl.rt.engine_load_from_mem"></a>
+
+### 2.39. axcl.rt.engine_load_from_mem
+
+Load an offline model from Device memory into Engine on the current device.
+
+#### 2.39.1. Function
+
+**Python Call**
+
+```python
 model_id, ret = axcl.rt.engine_load_from_mem(model, model_size)
+```
+
+**C++ Prototype**
+
+```cpp
+axclError axclrtEngineLoadFromMem(const void *model, uint64_t modelSize, uint64_t *modelId);
+```
+
+#### 2.39.2. Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| model | int &#124; None | Device memory handle containing the model data. |
+| model_size | int | Model data size in bytes. Must be greater than 0. |
+
+#### 2.39.3. Returns
+
+- `model_id`: *int* — Receives the model ID used by subsequent Engine APIs.
+- `ret`: *int* — The model was loaded successfully. Failure.
+
+#### 2.39.4. Note
+
+Return type: `tuple[int, int]`.
+
+#### 2.39.5. Example
+
+```python
+model_id, ret = axcl.rt.engine_load_from_mem(model, model_size)
+```
+
+<br>
+
+<a id="axcl.rt.engine_load_from_host_mem"></a>
+
+### 2.40. axcl.rt.engine_load_from_host_mem
+
+Load an offline model from Host memory into Engine on the current device.
+
+Before this call returns, do not destroy the current Runtime Context, close its device, or call axcl.finalize().
+The Worker frees the Device model buffer in engine_unload after successfully destroying the model handle.
+Engine V3 may copy weights it cannot reuse in place.
+Requires a matching Host Runtime and AX8860 Device Worker with Engine V3 support.
+Do not call this function from a Runtime API callback that the current default Stream is waiting for.
+
+#### 2.40.1. Function
+
+**Python Call**
+
+```python
+model_id, ret = axcl.rt.engine_load_from_host_mem(model, model_size)
+```
+
+**C++ Prototype**
+
+```cpp
+axclError axclrtEngineLoadFromHostMem(const void *model, uint64_t modelSize, uint64_t *modelId);
+```
+
+#### 2.40.2. Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| model | int &#124; None | Host address of model data in memory allocated by malloc or axclrtMallocHost (axcl.rt.malloc_host). Must not be None. Keep the buffer valid and unmodified until this synchronous call returns. |
+| model_size | int | Model data size in bytes, in the range [1, UINT32_MAX]. |
+
+#### 2.40.3. Returns
+
+- `model_id`: *int* — Receives the model ID on success.
+- `ret`: *int* — The model was loaded successfully. Failure.
+
+#### 2.40.4. Note
+
+Return type: `tuple[int, int]`.
+
+#### 2.40.5. Example
+
+```python
+model_id, ret = axcl.rt.engine_load_from_host_mem(model, model_size)
 ```
 
 <br>
 
 <a id="axcl.rt.engine_unload"></a>
 
-### 2.39. axcl.rt.engine_unload
+### 2.41. axcl.rt.engine_unload
 
 Unload a model from Engine on the current device.
 
-#### 2.39.1. Function
+For a model loaded by engine_load_from_host_mem, the Worker frees the Device model buffer after destroying the handle.
+If freeing that buffer fails, the function returns an error, but the model and its Engine Context IDs are already invalid.
+
+#### 2.41.1. Function
 
 **Python Call**
 
@@ -1802,21 +1919,21 @@ ret = axcl.rt.engine_unload(model_id)
 axclError axclrtEngineUnload(uint64_t modelId);
 ```
 
-#### 2.39.2. Parameters
+#### 2.41.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | model_id | int | Model ID returned by a load function. |
 
-#### 2.39.3. Returns
+#### 2.41.3. Returns
 
-- `ret`: *int* — The model was unloaded successfully. Failure.
+- `ret`: *int* — The model was unloaded successfully. Failure. A failure after the request is sent does not confirm whether the Device unloaded the model.
 
-#### 2.39.4. Note
+#### 2.41.4. Note
 
 Return type: `int`.
 
-#### 2.39.5. Example
+#### 2.41.5. Example
 
 ```python
 ret = axcl.rt.engine_unload(model_id)
@@ -1826,11 +1943,11 @@ ret = axcl.rt.engine_unload(model_id)
 
 <a id="axcl.rt.engine_get_model_compiler_version"></a>
 
-### 2.40. axcl.rt.engine_get_model_compiler_version
+### 2.42. axcl.rt.engine_get_model_compiler_version
 
 Get the compiler toolchain version stored in a loaded model.
 
-#### 2.40.1. Function
+#### 2.42.1. Function
 
 **Python Call**
 
@@ -1844,21 +1961,21 @@ result = axcl.rt.engine_get_model_compiler_version(model_id)
 const char * axclrtEngineGetModelCompilerVersion(uint64_t modelId);
 ```
 
-#### 2.40.2. Parameters
+#### 2.42.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | model_id | int | Loaded model ID. |
 
-#### 2.40.3. Returns
+#### 2.42.3. Returns
 
-- `result`: *str* — A thread-local, null-terminated version string on success; NULL on failure. The pointer may be overwritten by a later call in the same thread and must not be freed by the caller.
+- `result`: *str* — The version string on success, or an empty string on failure. Call `axcl.rt.get_last_error()` immediately to retrieve the error code.
 
-#### 2.40.4. Note
+#### 2.42.4. Note
 
 Return type: `str`.
 
-#### 2.40.5. Example
+#### 2.42.5. Example
 
 ```python
 result = axcl.rt.engine_get_model_compiler_version(model_id)
@@ -1868,11 +1985,11 @@ result = axcl.rt.engine_get_model_compiler_version(model_id)
 
 <a id="axcl.rt.engine_set_affinity"></a>
 
-### 2.41. axcl.rt.engine_set_affinity
+### 2.43. axcl.rt.engine_set_affinity
 
 Set the NPU-core affinity mask of a loaded model.
 
-#### 2.41.1. Function
+#### 2.43.1. Function
 
 **Python Call**
 
@@ -1886,22 +2003,22 @@ ret = axcl.rt.engine_set_affinity(model_id, set)
 axclError axclrtEngineSetAffinity(uint64_t modelId, axclrtEngineSet set);
 ```
 
-#### 2.41.2. Parameters
+#### 2.43.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | model_id | int | Loaded model ID. |
 | set | int | Nonzero affinity mask using bits 0 through 7; valid values are 0x1 through 0xFF. The device may impose additional limits by chip mode or model type. |
 
-#### 2.41.3. Returns
+#### 2.43.3. Returns
 
-- `ret`: *int* — The affinity was set successfully. Failure.
+- `ret`: *int* — The affinity was set successfully. Failure. A failure after the request is sent does not confirm whether the Device affinity changed.
 
-#### 2.41.4. Note
+#### 2.43.4. Note
 
 Return type: `int`.
 
-#### 2.41.5. Example
+#### 2.43.5. Example
 
 ```python
 ret = axcl.rt.engine_set_affinity(model_id, set)
@@ -1911,11 +2028,11 @@ ret = axcl.rt.engine_set_affinity(model_id, set)
 
 <a id="axcl.rt.engine_get_affinity"></a>
 
-### 2.42. axcl.rt.engine_get_affinity
+### 2.44. axcl.rt.engine_get_affinity
 
 Get the NPU-core affinity mask of a loaded model.
 
-#### 2.42.1. Function
+#### 2.44.1. Function
 
 **Python Call**
 
@@ -1929,22 +2046,22 @@ set, ret = axcl.rt.engine_get_affinity(model_id)
 axclError axclrtEngineGetAffinity(uint64_t modelId, axclrtEngineSet *set);
 ```
 
-#### 2.42.2. Parameters
+#### 2.44.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | model_id | int | Loaded model ID. |
 
-#### 2.42.3. Returns
+#### 2.44.3. Returns
 
 - `set`: *int* — Receives the affinity mask.
 - `ret`: *int* — The affinity was returned successfully. Failure.
 
-#### 2.42.4. Note
+#### 2.44.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.42.5. Example
+#### 2.44.5. Example
 
 ```python
 set, ret = axcl.rt.engine_get_affinity(model_id)
@@ -1954,11 +2071,11 @@ set, ret = axcl.rt.engine_get_affinity(model_id)
 
 <a id="axcl.rt.engine_set_context_affinity"></a>
 
-### 2.43. axcl.rt.engine_set_context_affinity
+### 2.45. axcl.rt.engine_set_context_affinity
 
 Set affinity for one Engine Context; this operation is currently unsupported.
 
-#### 2.43.1. Function
+#### 2.45.1. Function
 
 **Python Call**
 
@@ -1972,7 +2089,7 @@ ret = axcl.rt.engine_set_context_affinity(model_id, context_id, set)
 axclError axclrtEngineSetContextAffinity(uint64_t modelId, uint64_t contextId, axclrtEngineSet set);
 ```
 
-#### 2.43.2. Parameters
+#### 2.45.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -1980,15 +2097,15 @@ axclError axclrtEngineSetContextAffinity(uint64_t modelId, uint64_t contextId, a
 | context_id | int | Engine Context ID. |
 | set | int | Nonzero affinity mask from 0x1 through 0x7. |
 
-#### 2.43.3. Returns
+#### 2.45.3. Returns
 
 - `ret`: *int* — The operation is currently unsupported, or an argument is invalid.
 
-#### 2.43.4. Note
+#### 2.45.4. Note
 
 Return type: `int`.
 
-#### 2.43.5. Example
+#### 2.45.5. Example
 
 ```python
 ret = axcl.rt.engine_set_context_affinity(model_id, context_id, set)
@@ -1998,11 +2115,11 @@ ret = axcl.rt.engine_set_context_affinity(model_id, context_id, set)
 
 <a id="axcl.rt.engine_get_context_affinity"></a>
 
-### 2.44. axcl.rt.engine_get_context_affinity
+### 2.46. axcl.rt.engine_get_context_affinity
 
 Get affinity for one Engine Context; this operation is currently unsupported.
 
-#### 2.44.1. Function
+#### 2.46.1. Function
 
 **Python Call**
 
@@ -2016,23 +2133,23 @@ set, ret = axcl.rt.engine_get_context_affinity(model_id, context_id)
 axclError axclrtEngineGetContextAffinity(uint64_t modelId, uint64_t contextId, axclrtEngineSet *set);
 ```
 
-#### 2.44.2. Parameters
+#### 2.46.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | model_id | int | Loaded model ID. |
 | context_id | int | Engine Context ID. |
 
-#### 2.44.3. Returns
+#### 2.46.3. Returns
 
 - `set`: *int* — Output affinity mask; no value is returned while the operation is unsupported.
 - `ret`: *int* — The operation is currently unsupported, or an argument is invalid.
 
-#### 2.44.4. Note
+#### 2.46.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.44.5. Example
+#### 2.46.5. Example
 
 ```python
 set, ret = axcl.rt.engine_get_context_affinity(model_id, context_id)
@@ -2042,11 +2159,11 @@ set, ret = axcl.rt.engine_get_context_affinity(model_id, context_id)
 
 <a id="axcl.rt.engine_get_usage"></a>
 
-### 2.45. axcl.rt.engine_get_usage
+### 2.47. axcl.rt.engine_get_usage
 
 Get Engine memory usage for a model file.
 
-#### 2.45.1. Function
+#### 2.47.1. Function
 
 **Python Call**
 
@@ -2060,100 +2177,11 @@ sys_size, cmm_size, ret = axcl.rt.engine_get_usage(model_path)
 axclError axclrtEngineGetUsage(const char *modelPath, int64_t *sysSize, int64_t *cmmSize);
 ```
 
-#### 2.45.2. Parameters
-
-| Name | Type | Description |
-|---|---|---|
-| model_path | str &#124; bytes &#124; None | Path to a readable regular model file on the Host. |
-
-#### 2.45.3. Returns
-
-- `sys_size`: *int* — Receives system-memory usage in bytes. The current implementation returns 0.
-- `cmm_size`: *int* — Receives CMM memory usage in bytes.
-- `ret`: *int* — The usage values were returned successfully. Failure.
-
-#### 2.45.4. Note
-
-Return type: `tuple[int, int, int]`.
-
-#### 2.45.5. Example
-
-```python
-sys_size, cmm_size, ret = axcl.rt.engine_get_usage(model_path)
-```
-
-<br>
-
-<a id="axcl.rt.engine_get_usage_from_mem"></a>
-
-### 2.46. axcl.rt.engine_get_usage_from_mem
-
-Get Engine memory usage for model data stored in Device memory.
-
-#### 2.46.1. Function
-
-**Python Call**
-
-```python
-sys_size, cmm_size, ret = axcl.rt.engine_get_usage_from_mem(model, model_size)
-```
-
-**C++ Prototype**
-
-```cpp
-axclError axclrtEngineGetUsageFromMem(const void *model, uint64_t modelSize, int64_t *sysSize, int64_t *cmmSize);
-```
-
-#### 2.46.2. Parameters
-
-| Name | Type | Description |
-|---|---|---|
-| model | int &#124; None | Device memory handle containing model data. |
-| model_size | int | Model data size in bytes. Must be greater than 0. |
-
-#### 2.46.3. Returns
-
-- `sys_size`: *int* — Receives system-memory usage in bytes. The current implementation returns 0.
-- `cmm_size`: *int* — Receives CMM memory usage in bytes.
-- `ret`: *int* — The usage values were returned successfully. Failure.
-
-#### 2.46.4. Note
-
-Return type: `tuple[int, int, int]`.
-
-#### 2.46.5. Example
-
-```python
-sys_size, cmm_size, ret = axcl.rt.engine_get_usage_from_mem(model, model_size)
-```
-
-<br>
-
-<a id="axcl.rt.engine_get_usage_from_model_id"></a>
-
-### 2.47. axcl.rt.engine_get_usage_from_model_id
-
-Get Engine memory usage for a loaded model.
-
-#### 2.47.1. Function
-
-**Python Call**
-
-```python
-sys_size, cmm_size, ret = axcl.rt.engine_get_usage_from_model_id(model_id)
-```
-
-**C++ Prototype**
-
-```cpp
-axclError axclrtEngineGetUsageFromModelId(uint64_t modelId, int64_t *sysSize, int64_t *cmmSize);
-```
-
 #### 2.47.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
-| model_id | int | Loaded model ID. |
+| model_path | str &#124; bytes &#124; None | Path to a readable regular model file on the Host. |
 
 #### 2.47.3. Returns
 
@@ -2168,6 +2196,95 @@ Return type: `tuple[int, int, int]`.
 #### 2.47.5. Example
 
 ```python
+sys_size, cmm_size, ret = axcl.rt.engine_get_usage(model_path)
+```
+
+<br>
+
+<a id="axcl.rt.engine_get_usage_from_mem"></a>
+
+### 2.48. axcl.rt.engine_get_usage_from_mem
+
+Get Engine memory usage for model data stored in Device memory.
+
+#### 2.48.1. Function
+
+**Python Call**
+
+```python
+sys_size, cmm_size, ret = axcl.rt.engine_get_usage_from_mem(model, model_size)
+```
+
+**C++ Prototype**
+
+```cpp
+axclError axclrtEngineGetUsageFromMem(const void *model, uint64_t modelSize, int64_t *sysSize, int64_t *cmmSize);
+```
+
+#### 2.48.2. Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| model | int &#124; None | Device memory handle containing model data. |
+| model_size | int | Model data size in bytes. Must be greater than 0. |
+
+#### 2.48.3. Returns
+
+- `sys_size`: *int* — Receives system-memory usage in bytes. The current implementation returns 0.
+- `cmm_size`: *int* — Receives CMM memory usage in bytes.
+- `ret`: *int* — The usage values were returned successfully. Failure.
+
+#### 2.48.4. Note
+
+Return type: `tuple[int, int, int]`.
+
+#### 2.48.5. Example
+
+```python
+sys_size, cmm_size, ret = axcl.rt.engine_get_usage_from_mem(model, model_size)
+```
+
+<br>
+
+<a id="axcl.rt.engine_get_usage_from_model_id"></a>
+
+### 2.49. axcl.rt.engine_get_usage_from_model_id
+
+Get Engine memory usage for a loaded model.
+
+#### 2.49.1. Function
+
+**Python Call**
+
+```python
+sys_size, cmm_size, ret = axcl.rt.engine_get_usage_from_model_id(model_id)
+```
+
+**C++ Prototype**
+
+```cpp
+axclError axclrtEngineGetUsageFromModelId(uint64_t modelId, int64_t *sysSize, int64_t *cmmSize);
+```
+
+#### 2.49.2. Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| model_id | int | Loaded model ID. |
+
+#### 2.49.3. Returns
+
+- `sys_size`: *int* — Receives system-memory usage in bytes. The current implementation returns 0.
+- `cmm_size`: *int* — Receives CMM memory usage in bytes.
+- `ret`: *int* — The usage values were returned successfully. Failure.
+
+#### 2.49.4. Note
+
+Return type: `tuple[int, int, int]`.
+
+#### 2.49.5. Example
+
+```python
 sys_size, cmm_size, ret = axcl.rt.engine_get_usage_from_model_id(model_id)
 ```
 
@@ -2175,11 +2292,11 @@ sys_size, cmm_size, ret = axcl.rt.engine_get_usage_from_model_id(model_id)
 
 <a id="axcl.rt.engine_get_model_type"></a>
 
-### 2.48. axcl.rt.engine_get_model_type
+### 2.50. axcl.rt.engine_get_model_type
 
 Get the core-count classification of a model file.
 
-#### 2.48.1. Function
+#### 2.50.1. Function
 
 **Python Call**
 
@@ -2193,22 +2310,22 @@ model_type, ret = axcl.rt.engine_get_model_type(model_path)
 axclError axclrtEngineGetModelType(const char *modelPath, axclrtEngineModelKind *modelType);
 ```
 
-#### 2.48.2. Parameters
+#### 2.50.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | model_path | str &#124; bytes &#124; None | Path to a readable regular model file on the Host. |
 
-#### 2.48.3. Returns
+#### 2.50.3. Returns
 
-- `model_type`: *int* — Receives the model type.
+- `model_type`: *int* — Receives the model type. AX8860 supports one-core (0) and two-core (1) models.
 - `ret`: *int* — The model type was returned successfully. Failure.
 
-#### 2.48.4. Note
+#### 2.50.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.48.5. Example
+#### 2.50.5. Example
 
 ```python
 model_type, ret = axcl.rt.engine_get_model_type(model_path)
@@ -2218,11 +2335,11 @@ model_type, ret = axcl.rt.engine_get_model_type(model_path)
 
 <a id="axcl.rt.engine_get_model_type_from_mem"></a>
 
-### 2.49. axcl.rt.engine_get_model_type_from_mem
+### 2.51. axcl.rt.engine_get_model_type_from_mem
 
 Get the core-count classification of model data stored in Device memory.
 
-#### 2.49.1. Function
+#### 2.51.1. Function
 
 **Python Call**
 
@@ -2236,23 +2353,23 @@ model_type, ret = axcl.rt.engine_get_model_type_from_mem(model, model_size)
 axclError axclrtEngineGetModelTypeFromMem(const void *model, uint64_t modelSize, axclrtEngineModelKind *modelType);
 ```
 
-#### 2.49.2. Parameters
+#### 2.51.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | model | int &#124; None | Device memory handle containing model data. |
 | model_size | int | Model data size in bytes. Must be greater than 0. |
 
-#### 2.49.3. Returns
+#### 2.51.3. Returns
 
-- `model_type`: *int* — Receives the model type.
+- `model_type`: *int* — Receives the model type. AX8860 supports one-core (0) and two-core (1) models.
 - `ret`: *int* — The model type was returned successfully. Failure.
 
-#### 2.49.4. Note
+#### 2.51.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.49.5. Example
+#### 2.51.5. Example
 
 ```python
 model_type, ret = axcl.rt.engine_get_model_type_from_mem(model, model_size)
@@ -2262,11 +2379,11 @@ model_type, ret = axcl.rt.engine_get_model_type_from_mem(model, model_size)
 
 <a id="axcl.rt.engine_get_model_type_from_model_id"></a>
 
-### 2.50. axcl.rt.engine_get_model_type_from_model_id
+### 2.52. axcl.rt.engine_get_model_type_from_model_id
 
 Get the core-count classification of a loaded model.
 
-#### 2.50.1. Function
+#### 2.52.1. Function
 
 **Python Call**
 
@@ -2280,22 +2397,22 @@ model_type, ret = axcl.rt.engine_get_model_type_from_model_id(model_id)
 axclError axclrtEngineGetModelTypeFromModelId(uint64_t modelId, axclrtEngineModelKind *modelType);
 ```
 
-#### 2.50.2. Parameters
+#### 2.52.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | model_id | int | Loaded model ID. |
 
-#### 2.50.3. Returns
+#### 2.52.3. Returns
 
-- `model_type`: *int* — Receives the model type.
+- `model_type`: *int* — Receives the model type. AX8860 supports one-core (0) and two-core (1) models.
 - `ret`: *int* — The model type was returned successfully. Failure.
 
-#### 2.50.4. Note
+#### 2.52.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.50.5. Example
+#### 2.52.5. Example
 
 ```python
 model_type, ret = axcl.rt.engine_get_model_type_from_model_id(model_id)
@@ -2305,11 +2422,13 @@ model_type, ret = axcl.rt.engine_get_model_type_from_model_id(model_id)
 
 <a id="axcl.rt.engine_get_io_info"></a>
 
-### 2.51. axcl.rt.engine_get_io_info
+### 2.53. axcl.rt.engine_get_io_info
 
 Create a Host-side metadata object describing a loaded model's inputs and outputs.
 
-#### 2.51.1. Function
+The Worker rejects tensor metadata that cannot be encoded, including shapes with more than eight dimensions.
+
+#### 2.53.1. Function
 
 **Python Call**
 
@@ -2323,22 +2442,22 @@ io_info, ret = axcl.rt.engine_get_io_info(model_id)
 axclError axclrtEngineGetIOInfo(uint64_t modelId, axclrtEngineIOInfo *ioInfo);
 ```
 
-#### 2.51.2. Parameters
+#### 2.53.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | model_id | int | Loaded model ID. |
 
-#### 2.51.3. Returns
+#### 2.53.3. Returns
 
 - `io_info`: *int* — Receives the created IO metadata handle.
 - `ret`: *int* — IO metadata was created successfully. Failure.
 
-#### 2.51.4. Note
+#### 2.53.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.51.5. Example
+#### 2.53.5. Example
 
 ```python
 io_info, ret = axcl.rt.engine_get_io_info(model_id)
@@ -2348,11 +2467,11 @@ io_info, ret = axcl.rt.engine_get_io_info(model_id)
 
 <a id="axcl.rt.engine_destroy_io_info"></a>
 
-### 2.52. axcl.rt.engine_destroy_io_info
+### 2.54. axcl.rt.engine_destroy_io_info
 
 Destroy an IO metadata object created by axclrtEngineGetIOInfo.
 
-#### 2.52.1. Function
+#### 2.54.1. Function
 
 **Python Call**
 
@@ -2366,21 +2485,21 @@ ret = axcl.rt.engine_destroy_io_info(io_info)
 axclError axclrtEngineDestroyIOInfo(axclrtEngineIOInfo ioInfo);
 ```
 
-#### 2.52.2. Parameters
+#### 2.54.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io_info | int &#124; None | IO metadata handle to destroy. |
 
-#### 2.52.3. Returns
+#### 2.54.3. Returns
 
 - `ret`: *int* — The IO metadata was destroyed successfully. Failure.
 
-#### 2.52.4. Note
+#### 2.54.4. Note
 
 Return type: `int`.
 
-#### 2.52.5. Example
+#### 2.54.5. Example
 
 ```python
 ret = axcl.rt.engine_destroy_io_info(io_info)
@@ -2390,11 +2509,11 @@ ret = axcl.rt.engine_destroy_io_info(io_info)
 
 <a id="axcl.rt.engine_get_shape_groups_count"></a>
 
-### 2.53. axcl.rt.engine_get_shape_groups_count
+### 2.55. axcl.rt.engine_get_shape_groups_count
 
 Get the number of shape groups described by an IO metadata object.
 
-#### 2.53.1. Function
+#### 2.55.1. Function
 
 **Python Call**
 
@@ -2408,22 +2527,22 @@ count, ret = axcl.rt.engine_get_shape_groups_count(io_info)
 axclError axclrtEngineGetShapeGroupsCount(axclrtEngineIOInfo ioInfo, int32_t *count);
 ```
 
-#### 2.53.2. Parameters
+#### 2.55.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io_info | int &#124; None | Valid IO metadata handle. |
 
-#### 2.53.3. Returns
+#### 2.55.3. Returns
 
 - `count`: *int* — Receives the shape-group count; 0 if the model has no inputs.
 - `ret`: *int* — The count was returned successfully. Failure.
 
-#### 2.53.4. Note
+#### 2.55.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.53.5. Example
+#### 2.55.5. Example
 
 ```python
 count, ret = axcl.rt.engine_get_shape_groups_count(io_info)
@@ -2433,11 +2552,11 @@ count, ret = axcl.rt.engine_get_shape_groups_count(io_info)
 
 <a id="axcl.rt.engine_get_num_inputs"></a>
 
-### 2.54. axcl.rt.engine_get_num_inputs
+### 2.56. axcl.rt.engine_get_num_inputs
 
 Get the number of model inputs in an IO metadata object.
 
-#### 2.54.1. Function
+#### 2.56.1. Function
 
 **Python Call**
 
@@ -2451,21 +2570,21 @@ ret = axcl.rt.engine_get_num_inputs(io_info)
 uint32_t axclrtEngineGetNumInputs(axclrtEngineIOInfo ioInfo);
 ```
 
-#### 2.54.2. Parameters
+#### 2.56.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io_info | int &#124; None | Valid IO metadata handle. |
 
-#### 2.54.3. Returns
+#### 2.56.3. Returns
 
-- `ret`: *int* — Number of inputs. If `io_info` is None, the return value is an encoded error value and axclrtGetLastError reports the failure.
+- `ret`: *int* — Number of inputs, or 0 on failure. Call `axcl.rt.get_last_error()` immediately to distinguish a valid zero result from a failure.
 
-#### 2.54.4. Note
+#### 2.56.4. Note
 
 Return type: `int`.
 
-#### 2.54.5. Example
+#### 2.56.5. Example
 
 ```python
 ret = axcl.rt.engine_get_num_inputs(io_info)
@@ -2475,11 +2594,11 @@ ret = axcl.rt.engine_get_num_inputs(io_info)
 
 <a id="axcl.rt.engine_get_num_outputs"></a>
 
-### 2.55. axcl.rt.engine_get_num_outputs
+### 2.57. axcl.rt.engine_get_num_outputs
 
 Get the number of model outputs in an IO metadata object.
 
-#### 2.55.1. Function
+#### 2.57.1. Function
 
 **Python Call**
 
@@ -2493,21 +2612,21 @@ ret = axcl.rt.engine_get_num_outputs(io_info)
 uint32_t axclrtEngineGetNumOutputs(axclrtEngineIOInfo ioInfo);
 ```
 
-#### 2.55.2. Parameters
+#### 2.57.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io_info | int &#124; None | Valid IO metadata handle. |
 
-#### 2.55.3. Returns
+#### 2.57.3. Returns
 
-- `ret`: *int* — Number of outputs. If `io_info` is None, the return value is an encoded error value and axclrtGetLastError reports the failure.
+- `ret`: *int* — Number of outputs, or 0 on failure. Call `axcl.rt.get_last_error()` immediately to distinguish a valid zero result from a failure.
 
-#### 2.55.4. Note
+#### 2.57.4. Note
 
 Return type: `int`.
 
-#### 2.55.5. Example
+#### 2.57.5. Example
 
 ```python
 ret = axcl.rt.engine_get_num_outputs(io_info)
@@ -2517,11 +2636,11 @@ ret = axcl.rt.engine_get_num_outputs(io_info)
 
 <a id="axcl.rt.engine_get_input_size_by_index"></a>
 
-### 2.56. axcl.rt.engine_get_input_size_by_index
+### 2.58. axcl.rt.engine_get_input_size_by_index
 
 Get the required buffer size for a model input in the specified shape group.
 
-#### 2.56.1. Function
+#### 2.58.1. Function
 
 **Python Call**
 
@@ -2535,7 +2654,7 @@ ret = axcl.rt.engine_get_input_size_by_index(io_info, group, index)
 uint64_t axclrtEngineGetInputSizeByIndex(axclrtEngineIOInfo ioInfo, uint32_t group, uint32_t index);
 ```
 
-#### 2.56.2. Parameters
+#### 2.58.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -2543,15 +2662,15 @@ uint64_t axclrtEngineGetInputSizeByIndex(axclrtEngineIOInfo ioInfo, uint32_t gro
 | group | int | Shape-group index, starting at 0. |
 | index | int | Input index, starting at 0. |
 
-#### 2.56.3. Returns
+#### 2.58.3. Returns
 
-- `ret`: *int* — Required size in bytes. On failure, returns an encoded error value and sets the last error.
+- `ret`: *int* — Required size in bytes, or 0 on failure. Call `axcl.rt.get_last_error()` immediately to distinguish a valid zero result from a failure.
 
-#### 2.56.4. Note
+#### 2.58.4. Note
 
 Return type: `int`.
 
-#### 2.56.5. Example
+#### 2.58.5. Example
 
 ```python
 ret = axcl.rt.engine_get_input_size_by_index(io_info, group, index)
@@ -2561,11 +2680,11 @@ ret = axcl.rt.engine_get_input_size_by_index(io_info, group, index)
 
 <a id="axcl.rt.engine_get_output_size_by_index"></a>
 
-### 2.57. axcl.rt.engine_get_output_size_by_index
+### 2.59. axcl.rt.engine_get_output_size_by_index
 
 Get the required buffer size for a model output in the specified shape group.
 
-#### 2.57.1. Function
+#### 2.59.1. Function
 
 **Python Call**
 
@@ -2579,7 +2698,7 @@ ret = axcl.rt.engine_get_output_size_by_index(io_info, group, index)
 uint64_t axclrtEngineGetOutputSizeByIndex(axclrtEngineIOInfo ioInfo, uint32_t group, uint32_t index);
 ```
 
-#### 2.57.2. Parameters
+#### 2.59.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -2587,15 +2706,15 @@ uint64_t axclrtEngineGetOutputSizeByIndex(axclrtEngineIOInfo ioInfo, uint32_t gr
 | group | int | Shape-group index, starting at 0. |
 | index | int | Output index, starting at 0. |
 
-#### 2.57.3. Returns
+#### 2.59.3. Returns
 
-- `ret`: *int* — Required size in bytes. On failure, returns an encoded error value and sets the last error.
+- `ret`: *int* — Required size in bytes, or 0 on failure. Call `axcl.rt.get_last_error()` immediately to distinguish a valid zero result from a failure.
 
-#### 2.57.4. Note
+#### 2.59.4. Note
 
 Return type: `int`.
 
-#### 2.57.5. Example
+#### 2.59.5. Example
 
 ```python
 ret = axcl.rt.engine_get_output_size_by_index(io_info, group, index)
@@ -2605,11 +2724,11 @@ ret = axcl.rt.engine_get_output_size_by_index(io_info, group, index)
 
 <a id="axcl.rt.engine_get_input_name_by_index"></a>
 
-### 2.58. axcl.rt.engine_get_input_name_by_index
+### 2.60. axcl.rt.engine_get_input_name_by_index
 
 Get an input tensor name by index.
 
-#### 2.58.1. Function
+#### 2.60.1. Function
 
 **Python Call**
 
@@ -2623,22 +2742,22 @@ result = axcl.rt.engine_get_input_name_by_index(io_info, index)
 const char * axclrtEngineGetInputNameByIndex(axclrtEngineIOInfo ioInfo, uint32_t index);
 ```
 
-#### 2.58.2. Parameters
+#### 2.60.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io_info | int &#124; None | Valid IO metadata handle. |
 | index | int | Input index, starting at 0. |
 
-#### 2.58.3. Returns
+#### 2.60.3. Returns
 
 - `result`: *str* — Tensor name on success; an empty string on failure.
 
-#### 2.58.4. Note
+#### 2.60.4. Note
 
 Return type: `str`.
 
-#### 2.58.5. Example
+#### 2.60.5. Example
 
 ```python
 result = axcl.rt.engine_get_input_name_by_index(io_info, index)
@@ -2648,11 +2767,11 @@ result = axcl.rt.engine_get_input_name_by_index(io_info, index)
 
 <a id="axcl.rt.engine_get_output_name_by_index"></a>
 
-### 2.59. axcl.rt.engine_get_output_name_by_index
+### 2.61. axcl.rt.engine_get_output_name_by_index
 
 Get an output tensor name by index.
 
-#### 2.59.1. Function
+#### 2.61.1. Function
 
 **Python Call**
 
@@ -2666,22 +2785,22 @@ result = axcl.rt.engine_get_output_name_by_index(io_info, index)
 const char * axclrtEngineGetOutputNameByIndex(axclrtEngineIOInfo ioInfo, uint32_t index);
 ```
 
-#### 2.59.2. Parameters
+#### 2.61.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io_info | int &#124; None | Valid IO metadata handle. |
 | index | int | Output index, starting at 0. |
 
-#### 2.59.3. Returns
+#### 2.61.3. Returns
 
 - `result`: *str* — Tensor name on success; an empty string on failure.
 
-#### 2.59.4. Note
+#### 2.61.4. Note
 
 Return type: `str`.
 
-#### 2.59.5. Example
+#### 2.61.5. Example
 
 ```python
 result = axcl.rt.engine_get_output_name_by_index(io_info, index)
@@ -2691,11 +2810,11 @@ result = axcl.rt.engine_get_output_name_by_index(io_info, index)
 
 <a id="axcl.rt.engine_get_input_index_by_name"></a>
 
-### 2.60. axcl.rt.engine_get_input_index_by_name
+### 2.62. axcl.rt.engine_get_input_index_by_name
 
 Find an input tensor index by name.
 
-#### 2.60.1. Function
+#### 2.62.1. Function
 
 **Python Call**
 
@@ -2709,22 +2828,22 @@ ret = axcl.rt.engine_get_input_index_by_name(io_info, name)
 int32_t axclrtEngineGetInputIndexByName(axclrtEngineIOInfo ioInfo, const char *name);
 ```
 
-#### 2.60.2. Parameters
+#### 2.62.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io_info | int &#124; None | Valid IO metadata handle. |
 | name | str &#124; bytes &#124; None | Input tensor name. |
 
-#### 2.60.3. Returns
+#### 2.62.3. Returns
 
 - `ret`: *int* — Nonnegative input index on success; a negative Engine error value on failure, including when no input matches `name`. axclrtGetLastError also reports the failure.
 
-#### 2.60.4. Note
+#### 2.62.4. Note
 
 Return type: `int`.
 
-#### 2.60.5. Example
+#### 2.62.5. Example
 
 ```python
 ret = axcl.rt.engine_get_input_index_by_name(io_info, name)
@@ -2734,11 +2853,11 @@ ret = axcl.rt.engine_get_input_index_by_name(io_info, name)
 
 <a id="axcl.rt.engine_get_output_index_by_name"></a>
 
-### 2.61. axcl.rt.engine_get_output_index_by_name
+### 2.63. axcl.rt.engine_get_output_index_by_name
 
 Find an output tensor index by name.
 
-#### 2.61.1. Function
+#### 2.63.1. Function
 
 **Python Call**
 
@@ -2752,22 +2871,22 @@ ret = axcl.rt.engine_get_output_index_by_name(io_info, name)
 int32_t axclrtEngineGetOutputIndexByName(axclrtEngineIOInfo ioInfo, const char *name);
 ```
 
-#### 2.61.2. Parameters
+#### 2.63.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io_info | int &#124; None | Valid IO metadata handle. |
 | name | str &#124; bytes &#124; None | Output tensor name. |
 
-#### 2.61.3. Returns
+#### 2.63.3. Returns
 
 - `ret`: *int* — Nonnegative output index on success; a negative Engine error value on failure, including when no output matches `name`. axclrtGetLastError also reports the failure.
 
-#### 2.61.4. Note
+#### 2.63.4. Note
 
 Return type: `int`.
 
-#### 2.61.5. Example
+#### 2.63.5. Example
 
 ```python
 ret = axcl.rt.engine_get_output_index_by_name(io_info, name)
@@ -2777,11 +2896,11 @@ ret = axcl.rt.engine_get_output_index_by_name(io_info, name)
 
 <a id="axcl.rt.engine_get_input_dims"></a>
 
-### 2.62. axcl.rt.engine_get_input_dims
+### 2.64. axcl.rt.engine_get_input_dims
 
 Get the dimensions of an input tensor in the specified shape group.
 
-#### 2.62.1. Function
+#### 2.64.1. Function
 
 **Python Call**
 
@@ -2795,7 +2914,7 @@ dims, ret = axcl.rt.engine_get_input_dims(io_info, group, index)
 axclError axclrtEngineGetInputDims(axclrtEngineIOInfo ioInfo, uint32_t group, uint32_t index, axclrtEngineIODims *dims);
 ```
 
-#### 2.62.2. Parameters
+#### 2.64.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -2803,16 +2922,16 @@ axclError axclrtEngineGetInputDims(axclrtEngineIOInfo ioInfo, uint32_t group, ui
 | group | int | Shape-group index, starting at 0. |
 | index | int | Input index, starting at 0. |
 
-#### 2.62.3. Returns
+#### 2.64.3. Returns
 
 - `dims`: *dict* — Caller-provided structure that receives the dimensions.
 - `ret`: *int* — The dimensions were returned successfully. Failure.
 
-#### 2.62.4. Note
+#### 2.64.4. Note
 
 Return type: `tuple[dict, int]`.
 
-#### 2.62.5. Example
+#### 2.64.5. Example
 
 ```python
 dims, ret = axcl.rt.engine_get_input_dims(io_info, group, index)
@@ -2822,11 +2941,11 @@ dims, ret = axcl.rt.engine_get_input_dims(io_info, group, index)
 
 <a id="axcl.rt.engine_get_input_data_type"></a>
 
-### 2.63. axcl.rt.engine_get_input_data_type
+### 2.65. axcl.rt.engine_get_input_data_type
 
 Get the data type of an input tensor.
 
-#### 2.63.1. Function
+#### 2.65.1. Function
 
 **Python Call**
 
@@ -2837,26 +2956,26 @@ type, ret = axcl.rt.engine_get_input_data_type(io_info, index)
 **C++ Prototype**
 
 ```cpp
-axclError axclrtEngineGetInputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, axclrtEngineDataType *type);
+axclError axclrtEngineGetInputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, AX_ENGINE_DATA_TYPE_T *type);
 ```
 
-#### 2.63.2. Parameters
+#### 2.65.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io_info | int &#124; None | Valid IO metadata handle. |
 | index | int | Input index, starting at 0. |
 
-#### 2.63.3. Returns
+#### 2.65.3. Returns
 
 - `type`: *int* — Receives the input data type.
 - `ret`: *int* — The data type was returned successfully. Failure.
 
-#### 2.63.4. Note
+#### 2.65.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.63.5. Example
+#### 2.65.5. Example
 
 ```python
 type, ret = axcl.rt.engine_get_input_data_type(io_info, index)
@@ -2866,11 +2985,11 @@ type, ret = axcl.rt.engine_get_input_data_type(io_info, index)
 
 <a id="axcl.rt.engine_get_output_data_type"></a>
 
-### 2.64. axcl.rt.engine_get_output_data_type
+### 2.66. axcl.rt.engine_get_output_data_type
 
 Get the data type of an output tensor.
 
-#### 2.64.1. Function
+#### 2.66.1. Function
 
 **Python Call**
 
@@ -2881,26 +3000,26 @@ type, ret = axcl.rt.engine_get_output_data_type(io_info, index)
 **C++ Prototype**
 
 ```cpp
-axclError axclrtEngineGetOutputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, axclrtEngineDataType *type);
+axclError axclrtEngineGetOutputDataType(axclrtEngineIOInfo ioInfo, uint32_t index, AX_ENGINE_DATA_TYPE_T *type);
 ```
 
-#### 2.64.2. Parameters
+#### 2.66.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io_info | int &#124; None | Valid IO metadata handle. |
 | index | int | Output index, starting at 0. |
 
-#### 2.64.3. Returns
+#### 2.66.3. Returns
 
 - `type`: *int* — Receives the output data type.
 - `ret`: *int* — The data type was returned successfully. Failure.
 
-#### 2.64.4. Note
+#### 2.66.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.64.5. Example
+#### 2.66.5. Example
 
 ```python
 type, ret = axcl.rt.engine_get_output_data_type(io_info, index)
@@ -2910,11 +3029,11 @@ type, ret = axcl.rt.engine_get_output_data_type(io_info, index)
 
 <a id="axcl.rt.engine_get_input_data_layout"></a>
 
-### 2.65. axcl.rt.engine_get_input_data_layout
+### 2.67. axcl.rt.engine_get_input_data_layout
 
 Get the data layout of an input tensor.
 
-#### 2.65.1. Function
+#### 2.67.1. Function
 
 **Python Call**
 
@@ -2928,23 +3047,23 @@ layout, ret = axcl.rt.engine_get_input_data_layout(io_info, index)
 axclError axclrtEngineGetInputDataLayout(axclrtEngineIOInfo ioInfo, uint32_t index, axclrtEngineDataLayout *layout);
 ```
 
-#### 2.65.2. Parameters
+#### 2.67.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io_info | int &#124; None | Valid IO metadata handle. |
 | index | int | Input index, starting at 0. |
 
-#### 2.65.3. Returns
+#### 2.67.3. Returns
 
 - `layout`: *int* — Receives the input data layout.
 - `ret`: *int* — The data layout was returned successfully. Failure.
 
-#### 2.65.4. Note
+#### 2.67.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.65.5. Example
+#### 2.67.5. Example
 
 ```python
 layout, ret = axcl.rt.engine_get_input_data_layout(io_info, index)
@@ -2954,11 +3073,11 @@ layout, ret = axcl.rt.engine_get_input_data_layout(io_info, index)
 
 <a id="axcl.rt.engine_get_output_data_layout"></a>
 
-### 2.66. axcl.rt.engine_get_output_data_layout
+### 2.68. axcl.rt.engine_get_output_data_layout
 
 Get the data layout of an output tensor.
 
-#### 2.66.1. Function
+#### 2.68.1. Function
 
 **Python Call**
 
@@ -2972,23 +3091,23 @@ layout, ret = axcl.rt.engine_get_output_data_layout(io_info, index)
 axclError axclrtEngineGetOutputDataLayout(axclrtEngineIOInfo ioInfo, uint32_t index, axclrtEngineDataLayout *layout);
 ```
 
-#### 2.66.2. Parameters
+#### 2.68.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io_info | int &#124; None | Valid IO metadata handle. |
 | index | int | Output index, starting at 0. |
 
-#### 2.66.3. Returns
+#### 2.68.3. Returns
 
 - `layout`: *int* — Receives the output data layout.
 - `ret`: *int* — The data layout was returned successfully. Failure.
 
-#### 2.66.4. Note
+#### 2.68.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.66.5. Example
+#### 2.68.5. Example
 
 ```python
 layout, ret = axcl.rt.engine_get_output_data_layout(io_info, index)
@@ -2998,11 +3117,11 @@ layout, ret = axcl.rt.engine_get_output_data_layout(io_info, index)
 
 <a id="axcl.rt.engine_get_output_dims"></a>
 
-### 2.67. axcl.rt.engine_get_output_dims
+### 2.69. axcl.rt.engine_get_output_dims
 
 Get the dimensions of an output tensor in the specified shape group.
 
-#### 2.67.1. Function
+#### 2.69.1. Function
 
 **Python Call**
 
@@ -3016,7 +3135,7 @@ dims, ret = axcl.rt.engine_get_output_dims(io_info, group, index)
 axclError axclrtEngineGetOutputDims(axclrtEngineIOInfo ioInfo, uint32_t group, uint32_t index, axclrtEngineIODims *dims);
 ```
 
-#### 2.67.2. Parameters
+#### 2.69.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -3024,16 +3143,16 @@ axclError axclrtEngineGetOutputDims(axclrtEngineIOInfo ioInfo, uint32_t group, u
 | group | int | Shape-group index, starting at 0. |
 | index | int | Output index, starting at 0. |
 
-#### 2.67.3. Returns
+#### 2.69.3. Returns
 
 - `dims`: *dict* — Caller-provided structure that receives the dimensions.
 - `ret`: *int* — The dimensions were returned successfully. Failure.
 
-#### 2.67.4. Note
+#### 2.69.4. Note
 
 Return type: `tuple[dict, int]`.
 
-#### 2.67.5. Example
+#### 2.69.5. Example
 
 ```python
 dims, ret = axcl.rt.engine_get_output_dims(io_info, group, index)
@@ -3043,11 +3162,11 @@ dims, ret = axcl.rt.engine_get_output_dims(io_info, group, index)
 
 <a id="axcl.rt.engine_create_io"></a>
 
-### 2.68. axcl.rt.engine_create_io
+### 2.70. axcl.rt.engine_create_io
 
 Create a Host-side IO binding object from model IO metadata.
 
-#### 2.68.1. Function
+#### 2.70.1. Function
 
 **Python Call**
 
@@ -3061,22 +3180,22 @@ io, ret = axcl.rt.engine_create_io(io_info)
 axclError axclrtEngineCreateIO(axclrtEngineIOInfo ioInfo, axclrtEngineIO *io);
 ```
 
-#### 2.68.2. Parameters
+#### 2.70.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io_info | int &#124; None | Valid IO metadata handle. |
 
-#### 2.68.3. Returns
+#### 2.70.3. Returns
 
 - `io`: *int* — Receives the created IO binding handle.
 - `ret`: *int* — The IO binding object was created successfully. Failure.
 
-#### 2.68.4. Note
+#### 2.70.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.68.5. Example
+#### 2.70.5. Example
 
 ```python
 io, ret = axcl.rt.engine_create_io(io_info)
@@ -3086,11 +3205,11 @@ io, ret = axcl.rt.engine_create_io(io_info)
 
 <a id="axcl.rt.engine_destroy_io"></a>
 
-### 2.69. axcl.rt.engine_destroy_io
+### 2.71. axcl.rt.engine_destroy_io
 
 Destroy an IO binding object created by axclrtEngineCreateIO.
 
-#### 2.69.1. Function
+#### 2.71.1. Function
 
 **Python Call**
 
@@ -3104,21 +3223,21 @@ ret = axcl.rt.engine_destroy_io(io)
 axclError axclrtEngineDestroyIO(axclrtEngineIO io);
 ```
 
-#### 2.69.2. Parameters
+#### 2.71.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io | int &#124; None | IO binding handle to destroy. |
 
-#### 2.69.3. Returns
+#### 2.71.3. Returns
 
 - `ret`: *int* — The IO binding object was destroyed successfully. Failure.
 
-#### 2.69.4. Note
+#### 2.71.4. Note
 
 Return type: `int`.
 
-#### 2.69.5. Example
+#### 2.71.5. Example
 
 ```python
 ret = axcl.rt.engine_destroy_io(io)
@@ -3128,11 +3247,11 @@ ret = axcl.rt.engine_destroy_io(io)
 
 <a id="axcl.rt.engine_set_input_buffer_by_index"></a>
 
-### 2.70. axcl.rt.engine_set_input_buffer_by_index
+### 2.72. axcl.rt.engine_set_input_buffer_by_index
 
 Bind a Device buffer to an input by index.
 
-#### 2.70.1. Function
+#### 2.72.1. Function
 
 **Python Call**
 
@@ -3146,24 +3265,24 @@ ret = axcl.rt.engine_set_input_buffer_by_index(io, index, data_buffer, size)
 axclError axclrtEngineSetInputBufferByIndex(axclrtEngineIO io, uint32_t index, const void *dataBuffer, uint64_t size);
 ```
 
-#### 2.70.2. Parameters
+#### 2.72.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io | int &#124; None | Valid IO binding handle. |
 | index | int | Input index, starting at 0. |
 | data_buffer | int &#124; None | Device memory handle to bind. |
-| size | int | Bound buffer size in bytes. Must be greater than 0. |
+| size | int | Bound buffer size in bytes, must be greater than zero. |
 
-#### 2.70.3. Returns
+#### 2.72.3. Returns
 
 - `ret`: *int* — The buffer binding was stored successfully. Failure.
 
-#### 2.70.4. Note
+#### 2.72.4. Note
 
 Return type: `int`.
 
-#### 2.70.5. Example
+#### 2.72.5. Example
 
 ```python
 ret = axcl.rt.engine_set_input_buffer_by_index(io, index, data_buffer, size)
@@ -3173,11 +3292,11 @@ ret = axcl.rt.engine_set_input_buffer_by_index(io, index, data_buffer, size)
 
 <a id="axcl.rt.engine_set_output_buffer_by_index"></a>
 
-### 2.71. axcl.rt.engine_set_output_buffer_by_index
+### 2.73. axcl.rt.engine_set_output_buffer_by_index
 
 Bind a Device buffer to an output by index.
 
-#### 2.71.1. Function
+#### 2.73.1. Function
 
 **Python Call**
 
@@ -3191,24 +3310,24 @@ ret = axcl.rt.engine_set_output_buffer_by_index(io, index, data_buffer, size)
 axclError axclrtEngineSetOutputBufferByIndex(axclrtEngineIO io, uint32_t index, const void *dataBuffer, uint64_t size);
 ```
 
-#### 2.71.2. Parameters
+#### 2.73.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io | int &#124; None | Valid IO binding handle. |
 | index | int | Output index, starting at 0. |
 | data_buffer | int &#124; None | Device memory handle to bind. |
-| size | int | Bound buffer size in bytes. Must be greater than 0. |
+| size | int | Bound buffer size in bytes, must be greater than zero. |
 
-#### 2.71.3. Returns
+#### 2.73.3. Returns
 
 - `ret`: *int* — The buffer binding was stored successfully. Failure.
 
-#### 2.71.4. Note
+#### 2.73.4. Note
 
 Return type: `int`.
 
-#### 2.71.5. Example
+#### 2.73.5. Example
 
 ```python
 ret = axcl.rt.engine_set_output_buffer_by_index(io, index, data_buffer, size)
@@ -3218,11 +3337,11 @@ ret = axcl.rt.engine_set_output_buffer_by_index(io, index, data_buffer, size)
 
 <a id="axcl.rt.engine_set_input_buffer_by_name"></a>
 
-### 2.72. axcl.rt.engine_set_input_buffer_by_name
+### 2.74. axcl.rt.engine_set_input_buffer_by_name
 
 Bind a Device buffer to an input by tensor name.
 
-#### 2.72.1. Function
+#### 2.74.1. Function
 
 **Python Call**
 
@@ -3236,24 +3355,24 @@ ret = axcl.rt.engine_set_input_buffer_by_name(io, name, data_buffer, size)
 axclError axclrtEngineSetInputBufferByName(axclrtEngineIO io, const char *name, const void *dataBuffer, uint64_t size);
 ```
 
-#### 2.72.2. Parameters
+#### 2.74.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io | int &#124; None | Valid IO binding handle. |
 | name | str &#124; bytes &#124; None | Input tensor name. |
 | data_buffer | int &#124; None | Device memory handle to bind. |
-| size | int | Bound buffer size in bytes. Must be greater than 0. |
+| size | int | Bound buffer size in bytes, must be greater than zero. |
 
-#### 2.72.3. Returns
+#### 2.74.3. Returns
 
 - `ret`: *int* — The buffer binding was stored successfully. Failure.
 
-#### 2.72.4. Note
+#### 2.74.4. Note
 
 Return type: `int`.
 
-#### 2.72.5. Example
+#### 2.74.5. Example
 
 ```python
 ret = axcl.rt.engine_set_input_buffer_by_name(io, name, data_buffer, size)
@@ -3263,11 +3382,11 @@ ret = axcl.rt.engine_set_input_buffer_by_name(io, name, data_buffer, size)
 
 <a id="axcl.rt.engine_set_output_buffer_by_name"></a>
 
-### 2.73. axcl.rt.engine_set_output_buffer_by_name
+### 2.75. axcl.rt.engine_set_output_buffer_by_name
 
 Bind a Device buffer to an output by tensor name.
 
-#### 2.73.1. Function
+#### 2.75.1. Function
 
 **Python Call**
 
@@ -3281,24 +3400,24 @@ ret = axcl.rt.engine_set_output_buffer_by_name(io, name, data_buffer, size)
 axclError axclrtEngineSetOutputBufferByName(axclrtEngineIO io, const char *name, const void *dataBuffer, uint64_t size);
 ```
 
-#### 2.73.2. Parameters
+#### 2.75.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io | int &#124; None | Valid IO binding handle. |
 | name | str &#124; bytes &#124; None | Output tensor name. |
 | data_buffer | int &#124; None | Device memory handle to bind. |
-| size | int | Bound buffer size in bytes. Must be greater than 0. |
+| size | int | Bound buffer size in bytes, must be greater than zero. |
 
-#### 2.73.3. Returns
+#### 2.75.3. Returns
 
 - `ret`: *int* — The buffer binding was stored successfully. Failure.
 
-#### 2.73.4. Note
+#### 2.75.4. Note
 
 Return type: `int`.
 
-#### 2.73.5. Example
+#### 2.75.5. Example
 
 ```python
 ret = axcl.rt.engine_set_output_buffer_by_name(io, name, data_buffer, size)
@@ -3308,11 +3427,11 @@ ret = axcl.rt.engine_set_output_buffer_by_name(io, name, data_buffer, size)
 
 <a id="axcl.rt.engine_get_input_buffer_by_index"></a>
 
-### 2.74. axcl.rt.engine_get_input_buffer_by_index
+### 2.76. axcl.rt.engine_get_input_buffer_by_index
 
 Get the buffer binding stored for an input index.
 
-#### 2.74.1. Function
+#### 2.76.1. Function
 
 **Python Call**
 
@@ -3326,102 +3445,12 @@ data_buffer, size, ret = axcl.rt.engine_get_input_buffer_by_index(io, index)
 axclError axclrtEngineGetInputBufferByIndex(axclrtEngineIO io, uint32_t index, void **dataBuffer, uint64_t *size);
 ```
 
-#### 2.74.2. Parameters
-
-| Name | Type | Description |
-|---|---|---|
-| io | int &#124; None | Valid IO binding handle. |
-| index | int | Input index, starting at 0. |
-
-#### 2.74.3. Returns
-
-- `data_buffer`: *int* — Receives the stored Device memory handle.
-- `size`: *int* — Receives the stored buffer size in bytes.
-- `ret`: *int* — The stored binding was returned successfully. Failure.
-
-#### 2.74.4. Note
-
-Return type: `tuple[int, int, int]`.
-
-#### 2.74.5. Example
-
-```python
-data_buffer, size, ret = axcl.rt.engine_get_input_buffer_by_index(io, index)
-```
-
-<br>
-
-<a id="axcl.rt.engine_get_output_buffer_by_index"></a>
-
-### 2.75. axcl.rt.engine_get_output_buffer_by_index
-
-Get the buffer binding stored for an output index.
-
-#### 2.75.1. Function
-
-**Python Call**
-
-```python
-data_buffer, size, ret = axcl.rt.engine_get_output_buffer_by_index(io, index)
-```
-
-**C++ Prototype**
-
-```cpp
-axclError axclrtEngineGetOutputBufferByIndex(axclrtEngineIO io, uint32_t index, void **dataBuffer, uint64_t *size);
-```
-
-#### 2.75.2. Parameters
-
-| Name | Type | Description |
-|---|---|---|
-| io | int &#124; None | Valid IO binding handle. |
-| index | int | Output index, starting at 0. |
-
-#### 2.75.3. Returns
-
-- `data_buffer`: *int* — Receives the stored Device memory handle.
-- `size`: *int* — Receives the stored buffer size in bytes.
-- `ret`: *int* — The stored binding was returned successfully. Failure.
-
-#### 2.75.4. Note
-
-Return type: `tuple[int, int, int]`.
-
-#### 2.75.5. Example
-
-```python
-data_buffer, size, ret = axcl.rt.engine_get_output_buffer_by_index(io, index)
-```
-
-<br>
-
-<a id="axcl.rt.engine_get_input_buffer_by_name"></a>
-
-### 2.76. axcl.rt.engine_get_input_buffer_by_name
-
-Get the buffer binding stored for an input tensor name.
-
-#### 2.76.1. Function
-
-**Python Call**
-
-```python
-data_buffer, size, ret = axcl.rt.engine_get_input_buffer_by_name(io, name)
-```
-
-**C++ Prototype**
-
-```cpp
-axclError axclrtEngineGetInputBufferByName(axclrtEngineIO io, const char *name, void **dataBuffer, uint64_t *size);
-```
-
 #### 2.76.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io | int &#124; None | Valid IO binding handle. |
-| name | str &#124; bytes &#124; None | Input tensor name. |
+| index | int | Input index, starting at 0. |
 
 #### 2.76.3. Returns
 
@@ -3436,29 +3465,29 @@ Return type: `tuple[int, int, int]`.
 #### 2.76.5. Example
 
 ```python
-data_buffer, size, ret = axcl.rt.engine_get_input_buffer_by_name(io, name)
+data_buffer, size, ret = axcl.rt.engine_get_input_buffer_by_index(io, index)
 ```
 
 <br>
 
-<a id="axcl.rt.engine_get_output_buffer_by_name"></a>
+<a id="axcl.rt.engine_get_output_buffer_by_index"></a>
 
-### 2.77. axcl.rt.engine_get_output_buffer_by_name
+### 2.77. axcl.rt.engine_get_output_buffer_by_index
 
-Get the buffer binding stored for an output tensor name.
+Get the buffer binding stored for an output index.
 
 #### 2.77.1. Function
 
 **Python Call**
 
 ```python
-data_buffer, size, ret = axcl.rt.engine_get_output_buffer_by_name(io, name)
+data_buffer, size, ret = axcl.rt.engine_get_output_buffer_by_index(io, index)
 ```
 
 **C++ Prototype**
 
 ```cpp
-axclError axclrtEngineGetOutputBufferByName(axclrtEngineIO io, const char *name, void **dataBuffer, uint64_t *size);
+axclError axclrtEngineGetOutputBufferByIndex(axclrtEngineIO io, uint32_t index, void **dataBuffer, uint64_t *size);
 ```
 
 #### 2.77.2. Parameters
@@ -3466,7 +3495,7 @@ axclError axclrtEngineGetOutputBufferByName(axclrtEngineIO io, const char *name,
 | Name | Type | Description |
 |---|---|---|
 | io | int &#124; None | Valid IO binding handle. |
-| name | str &#124; bytes &#124; None | Output tensor name. |
+| index | int | Output index, starting at 0. |
 
 #### 2.77.3. Returns
 
@@ -3481,6 +3510,96 @@ Return type: `tuple[int, int, int]`.
 #### 2.77.5. Example
 
 ```python
+data_buffer, size, ret = axcl.rt.engine_get_output_buffer_by_index(io, index)
+```
+
+<br>
+
+<a id="axcl.rt.engine_get_input_buffer_by_name"></a>
+
+### 2.78. axcl.rt.engine_get_input_buffer_by_name
+
+Get the buffer binding stored for an input tensor name.
+
+#### 2.78.1. Function
+
+**Python Call**
+
+```python
+data_buffer, size, ret = axcl.rt.engine_get_input_buffer_by_name(io, name)
+```
+
+**C++ Prototype**
+
+```cpp
+axclError axclrtEngineGetInputBufferByName(axclrtEngineIO io, const char *name, void **dataBuffer, uint64_t *size);
+```
+
+#### 2.78.2. Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| io | int &#124; None | Valid IO binding handle. |
+| name | str &#124; bytes &#124; None | Input tensor name. |
+
+#### 2.78.3. Returns
+
+- `data_buffer`: *int* — Receives the stored Device memory handle.
+- `size`: *int* — Receives the stored buffer size in bytes.
+- `ret`: *int* — The stored binding was returned successfully. Failure.
+
+#### 2.78.4. Note
+
+Return type: `tuple[int, int, int]`.
+
+#### 2.78.5. Example
+
+```python
+data_buffer, size, ret = axcl.rt.engine_get_input_buffer_by_name(io, name)
+```
+
+<br>
+
+<a id="axcl.rt.engine_get_output_buffer_by_name"></a>
+
+### 2.79. axcl.rt.engine_get_output_buffer_by_name
+
+Get the buffer binding stored for an output tensor name.
+
+#### 2.79.1. Function
+
+**Python Call**
+
+```python
+data_buffer, size, ret = axcl.rt.engine_get_output_buffer_by_name(io, name)
+```
+
+**C++ Prototype**
+
+```cpp
+axclError axclrtEngineGetOutputBufferByName(axclrtEngineIO io, const char *name, void **dataBuffer, uint64_t *size);
+```
+
+#### 2.79.2. Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| io | int &#124; None | Valid IO binding handle. |
+| name | str &#124; bytes &#124; None | Output tensor name. |
+
+#### 2.79.3. Returns
+
+- `data_buffer`: *int* — Receives the stored Device memory handle.
+- `size`: *int* — Receives the stored buffer size in bytes.
+- `ret`: *int* — The stored binding was returned successfully. Failure.
+
+#### 2.79.4. Note
+
+Return type: `tuple[int, int, int]`.
+
+#### 2.79.5. Example
+
+```python
 data_buffer, size, ret = axcl.rt.engine_get_output_buffer_by_name(io, name)
 ```
 
@@ -3488,11 +3607,11 @@ data_buffer, size, ret = axcl.rt.engine_get_output_buffer_by_name(io, name)
 
 <a id="axcl.rt.engine_set_dynamic_batch_size"></a>
 
-### 2.78. axcl.rt.engine_set_dynamic_batch_size
+### 2.80. axcl.rt.engine_set_dynamic_batch_size
 
 Store the dynamic batch size used for later execution with an IO binding object.
 
-#### 2.78.1. Function
+#### 2.80.1. Function
 
 **Python Call**
 
@@ -3506,22 +3625,22 @@ ret = axcl.rt.engine_set_dynamic_batch_size(io, batch_size)
 axclError axclrtEngineSetDynamicBatchSize(axclrtEngineIO io, uint32_t batchSize);
 ```
 
-#### 2.78.2. Parameters
+#### 2.80.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | io | int &#124; None | Valid IO binding handle. |
 | batch_size | int | Batch size to store. |
 
-#### 2.78.3. Returns
+#### 2.80.3. Returns
 
 - `ret`: *int* — The batch size was stored successfully. Failure.
 
-#### 2.78.4. Note
+#### 2.80.4. Note
 
 Return type: `int`.
 
-#### 2.78.5. Example
+#### 2.80.5. Example
 
 ```python
 ret = axcl.rt.engine_set_dynamic_batch_size(io, batch_size)
@@ -3531,11 +3650,11 @@ ret = axcl.rt.engine_set_dynamic_batch_size(io, batch_size)
 
 <a id="axcl.rt.engine_create_context"></a>
 
-### 2.79. axcl.rt.engine_create_context
+### 2.81. axcl.rt.engine_create_context
 
 Create an independent Engine execution Context for a loaded model.
 
-#### 2.79.1. Function
+#### 2.81.1. Function
 
 **Python Call**
 
@@ -3549,22 +3668,22 @@ context_id, ret = axcl.rt.engine_create_context(model_id)
 axclError axclrtEngineCreateContext(uint64_t modelId, uint64_t *contextId);
 ```
 
-#### 2.79.2. Parameters
+#### 2.81.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | model_id | int | Loaded model ID. |
 
-#### 2.79.3. Returns
+#### 2.81.3. Returns
 
-- `context_id`: *int* — Receives the created Engine Context ID.
-- `ret`: *int* — The Engine Context was created successfully. Failure.
+- `context_id`: *int* — Receives the nonzero Engine Context ID on success.
+- `ret`: *int* — The Engine Context was created successfully. Failure. A failure after the request is sent does not confirm whether the Device created the Context.
 
-#### 2.79.4. Note
+#### 2.81.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.79.5. Example
+#### 2.81.5. Example
 
 ```python
 context_id, ret = axcl.rt.engine_create_context(model_id)
@@ -3574,11 +3693,17 @@ context_id, ret = axcl.rt.engine_create_context(model_id)
 
 <a id="axcl.rt.engine_execute"></a>
 
-### 2.80. axcl.rt.engine_execute
+### 2.82. axcl.rt.engine_execute
 
 Execute model inference synchronously on the current runtime Context's default Stream.
 
-#### 2.80.1. Function
+Buffers registered with `axcl.rt.mem_map_dev_addr` can be bound as inputs or outputs if they pass the Host
+checks for physical address, registered range, and device ownership. Keep the registration and underlying memory
+valid until this call returns. When migrating to `axcl.rt.engine_execute_v2` or
+`axcl.rt.engine_execute_async_v2`, use Runtime-allocated or IPC-imported buffers. Both V2 APIs reject
+external registrations on the Host because their cache attributes are unknown.
+
+#### 2.82.1. Function
 
 **Python Call**
 
@@ -3592,7 +3717,7 @@ ret = axcl.rt.engine_execute(model_id, context_id, group, io)
 axclError axclrtEngineExecute(uint64_t modelId, uint64_t contextId, uint32_t group, axclrtEngineIO io);
 ```
 
-#### 2.80.2. Parameters
+#### 2.82.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -3601,15 +3726,15 @@ axclError axclrtEngineExecute(uint64_t modelId, uint64_t contextId, uint32_t gro
 | group | int | Shape-group index, starting at 0. |
 | io | int &#124; None | IO binding object containing all required Device buffers. |
 
-#### 2.80.3. Returns
+#### 2.82.3. Returns
 
 - `ret`: *int* — Inference completed successfully. Failure.
 
-#### 2.80.4. Note
+#### 2.82.4. Note
 
 Return type: `int`.
 
-#### 2.80.5. Example
+#### 2.82.5. Example
 
 ```python
 ret = axcl.rt.engine_execute(model_id, context_id, group, io)
@@ -3619,11 +3744,11 @@ ret = axcl.rt.engine_execute(model_id, context_id, group, io)
 
 <a id="axcl.rt.engine_execute_async"></a>
 
-### 2.81. axcl.rt.engine_execute_async
+### 2.83. axcl.rt.engine_execute_async
 
 Submit a model inference task to a Stream.
 
-#### 2.81.1. Function
+#### 2.83.1. Function
 
 **Python Call**
 
@@ -3637,7 +3762,7 @@ ret = axcl.rt.engine_execute_async(model_id, context_id, group, io, stream)
 axclError axclrtEngineExecuteAsync(uint64_t modelId, uint64_t contextId, uint32_t group, axclrtEngineIO io, axclrtStream stream);
 ```
 
-#### 2.81.2. Parameters
+#### 2.83.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -3647,15 +3772,15 @@ axclError axclrtEngineExecuteAsync(uint64_t modelId, uint64_t contextId, uint32_
 | io | int &#124; None | IO binding object containing all required Device buffers. |
 | stream | int &#124; None | Stream that receives the inference request. Pass NULL to use the current runtime Context's default Stream. |
 
-#### 2.81.3. Returns
+#### 2.83.3. Returns
 
 - `ret`: *int* — The inference request was submitted successfully. Failure.
 
-#### 2.81.4. Note
+#### 2.83.4. Note
 
 Return type: `int`.
 
-#### 2.81.5. Example
+#### 2.83.5. Example
 
 ```python
 ret = axcl.rt.engine_execute_async(model_id, context_id, group, io, stream)
@@ -3665,11 +3790,11 @@ ret = axcl.rt.engine_execute_async(model_id, context_id, group, io, stream)
 
 <a id="axcl.rt.create_event"></a>
 
-### 2.82. axcl.rt.create_event
+### 2.84. axcl.rt.create_event
 
 Create an Event with timing enabled on the device associated with the current Context.
 
-#### 2.82.1. Function
+#### 2.84.1. Function
 
 **Python Call**
 
@@ -3683,20 +3808,20 @@ event, ret = axcl.rt.create_event()
 axclError axclrtCreateEvent(axclrtEvent *event);
 ```
 
-#### 2.82.2. Parameters
+#### 2.84.2. Parameters
 
 N/A
 
-#### 2.82.3. Returns
+#### 2.84.3. Returns
 
 - `event`: *int* — Receives the created Event handle on success.
 - `ret`: *int* — The Event was created successfully. Failure.
 
-#### 2.82.4. Note
+#### 2.84.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.82.5. Example
+#### 2.84.5. Example
 
 ```python
 event, ret = axcl.rt.create_event()
@@ -3704,13 +3829,96 @@ event, ret = axcl.rt.create_event()
 
 <br>
 
+<a id="axcl.rt.ipc_get_event_handle"></a>
+
+### 2.85. axcl.rt.ipc_get_event_handle
+
+Export an IPC Event credential: `handle, ret = axcl.rt.ipc_get_event_handle(event)`.
+
+#### 2.85.1. Function
+
+**Python Call**
+
+```python
+handle, ret = axcl.rt.ipc_get_event_handle(event)
+```
+
+**C++ Prototype**
+
+```cpp
+axclError axclrtIpcGetEventHandle(axclrtEvent event, axclrtIpcEventHandle *handle);
+```
+
+#### 2.85.2. Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| event | int &#124; None | Event created with `axcl.AXCL_EVENT_IPC`. |
+
+#### 2.85.3. Returns
+
+- `(handle, ret)`. Use the returned opaque dictionary only when ret is AXCL_SUCC.
+
+Pass the complete dictionary unchanged to the importing process, for example with
+`multiprocessing.Connection.send(handle)`. Do not send the process-local integer Event.
+See `axcl.sample.ipcevent` for the producer/consumer call sequence.
+
+#### 2.85.4. Note
+
+Return type: `tuple[dict, int]`.
+
+<br>
+
+<a id="axcl.rt.ipc_open_event_handle"></a>
+
+### 2.86. axcl.rt.ipc_open_event_handle
+
+Import a credential: `event, ret = axcl.rt.ipc_open_event_handle(handle)`.
+
+#### 2.86.1. Function
+
+**Python Call**
+
+```python
+event, ret = axcl.rt.ipc_open_event_handle(handle)
+```
+
+**C++ Prototype**
+
+```cpp
+axclError axclrtIpcOpenEventHandle(axclrtIpcEventHandle handle, axclrtEvent *event);
+```
+
+#### 2.86.2. Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| handle | dict &#124; None | Unchanged dictionary received from `ipc_get_event_handle`.<br>    Passing `None` returns `(0, AXCL_ERR_RT_NULL_POINTER)`. |
+
+#### 2.86.3. Returns
+
+- `(event, ret)`. Use the local Event only when ret is AXCL_SUCC; destroy it when done.
+
+Select the same device as the producer and create the consumer Stream in this process.
+Open each handle once during setup following `axcl.sample.ipcevent`; the importer may
+also Record on an imported Event so the creator can wait on its original handle without
+re-exporting or re-opening. Destroying either side's Event keeps an existing peer handle
+or accepted wait valid. Open fails once the last Event reference is closed; arrange
+imports before that point.
+
+#### 2.86.4. Note
+
+Return type: `tuple[int, int]`.
+
+<br>
+
 <a id="axcl.rt.destroy_event"></a>
 
-### 2.83. axcl.rt.destroy_event
+### 2.87. axcl.rt.destroy_event
 
 Destroy an Event created by axclrtCreateEvent or axclrtCreateEventWithFlags.
 
-#### 2.83.1. Function
+#### 2.87.1. Function
 
 **Python Call**
 
@@ -3724,21 +3932,21 @@ ret = axcl.rt.destroy_event(event)
 axclError axclrtDestroyEvent(axclrtEvent event);
 ```
 
-#### 2.83.2. Parameters
+#### 2.87.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | event | int &#124; None | Event handle to destroy. |
 
-#### 2.83.3. Returns
+#### 2.87.3. Returns
 
 - `ret`: *int* — The Event was destroyed successfully. Failure.
 
-#### 2.83.4. Note
+#### 2.87.4. Note
 
 Return type: `int`.
 
-#### 2.83.5. Example
+#### 2.87.5. Example
 
 ```python
 ret = axcl.rt.destroy_event(event)
@@ -3748,11 +3956,11 @@ ret = axcl.rt.destroy_event(event)
 
 <a id="axcl.rt.record_event"></a>
 
-### 2.84. axcl.rt.record_event
+### 2.88. axcl.rt.record_event
 
 Asynchronously submit an Event record point to the specified Stream.
 
-#### 2.84.1. Function
+#### 2.88.1. Function
 
 **Python Call**
 
@@ -3766,22 +3974,22 @@ ret = axcl.rt.record_event(event, stream)
 axclError axclrtRecordEvent(axclrtEvent event, axclrtStream stream);
 ```
 
-#### 2.84.2. Parameters
+#### 2.88.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | event | int &#124; None | Event to record. |
 | stream | int &#124; None | Stream that receives the record point. |
 
-#### 2.84.3. Returns
+#### 2.88.3. Returns
 
 - `ret`: *int* — The record point was submitted successfully. Failure.
 
-#### 2.84.4. Note
+#### 2.88.4. Note
 
 Return type: `int`.
 
-#### 2.84.5. Example
+#### 2.88.5. Example
 
 ```python
 ret = axcl.rt.record_event(event, stream)
@@ -3791,11 +3999,11 @@ ret = axcl.rt.record_event(event, stream)
 
 <a id="axcl.rt.stream_wait_event"></a>
 
-### 2.85. axcl.rt.stream_wait_event
+### 2.89. axcl.rt.stream_wait_event
 
 Asynchronously submit an Event wait point to the specified Stream so that the Stream continues only after the Event is signaled.
 
-#### 2.85.1. Function
+#### 2.89.1. Function
 
 **Python Call**
 
@@ -3809,22 +4017,22 @@ ret = axcl.rt.stream_wait_event(stream, event)
 axclError axclrtStreamWaitEvent(axclrtStream stream, axclrtEvent event);
 ```
 
-#### 2.85.2. Parameters
+#### 2.89.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | stream | int &#124; None | Stream that waits for the Event. |
 | event | int &#124; None | Event to wait for. |
 
-#### 2.85.3. Returns
+#### 2.89.3. Returns
 
 - `ret`: *int* — The wait point was submitted successfully. Failure.
 
-#### 2.85.4. Note
+#### 2.89.4. Note
 
 Return type: `int`.
 
-#### 2.85.5. Example
+#### 2.89.5. Example
 
 ```python
 ret = axcl.rt.stream_wait_event(stream, event)
@@ -3834,11 +4042,11 @@ ret = axcl.rt.stream_wait_event(stream, event)
 
 <a id="axcl.rt.stream_wait_event_with_timeout"></a>
 
-### 2.86. axcl.rt.stream_wait_event_with_timeout
+### 2.90. axcl.rt.stream_wait_event_with_timeout
 
 Asynchronously submit an Event wait point with a timeout to the specified Stream.
 
-#### 2.86.1. Function
+#### 2.90.1. Function
 
 **Python Call**
 
@@ -3852,23 +4060,23 @@ ret = axcl.rt.stream_wait_event_with_timeout(stream, event, timeout)
 axclError axclrtStreamWaitEventWithTimeout(axclrtStream stream, axclrtEvent event, int32_t timeout);
 ```
 
-#### 2.86.2. Parameters
+#### 2.90.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | stream | int &#124; None | Stream that waits for the Event. |
 | event | int &#124; None | Event to wait for. |
-| timeout | int | Timeout in milliseconds. -1 waits indefinitely. |
+| timeout | int | Timeout in milliseconds. A value of 0 or less, such as -1, sets no wait timeout and waits indefinitely; submitting the wait point does not block the calling thread. |
 
-#### 2.86.3. Returns
+#### 2.90.3. Returns
 
 - `ret`: *int* — The wait point was submitted successfully. Failure.
 
-#### 2.86.4. Note
+#### 2.90.4. Note
 
 Return type: `int`.
 
-#### 2.86.5. Example
+#### 2.90.5. Example
 
 ```python
 ret = axcl.rt.stream_wait_event_with_timeout(stream, event, timeout)
@@ -3878,11 +4086,11 @@ ret = axcl.rt.stream_wait_event_with_timeout(stream, event, timeout)
 
 <a id="axcl.rt.synchronize_event"></a>
 
-### 2.87. axcl.rt.synchronize_event
+### 2.91. axcl.rt.synchronize_event
 
 Block the current Host thread until an Event is signaled.
 
-#### 2.87.1. Function
+#### 2.91.1. Function
 
 **Python Call**
 
@@ -3896,21 +4104,21 @@ ret = axcl.rt.synchronize_event(event)
 axclError axclrtSynchronizeEvent(axclrtEvent event);
 ```
 
-#### 2.87.2. Parameters
+#### 2.91.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | event | int &#124; None | Event to wait for. |
 
-#### 2.87.3. Returns
+#### 2.91.3. Returns
 
 - `ret`: *int* — The Event was signaled. Failure.
 
-#### 2.87.4. Note
+#### 2.91.4. Note
 
 Return type: `int`.
 
-#### 2.87.5. Example
+#### 2.91.5. Example
 
 ```python
 ret = axcl.rt.synchronize_event(event)
@@ -3920,11 +4128,11 @@ ret = axcl.rt.synchronize_event(event)
 
 <a id="axcl.rt.synchronize_event_with_timeout"></a>
 
-### 2.88. axcl.rt.synchronize_event_with_timeout
+### 2.92. axcl.rt.synchronize_event_with_timeout
 
 Block the current Host thread until an Event is signaled or the timeout expires.
 
-#### 2.88.1. Function
+#### 2.92.1. Function
 
 **Python Call**
 
@@ -3938,22 +4146,22 @@ ret = axcl.rt.synchronize_event_with_timeout(event, timeout)
 axclError axclrtSynchronizeEventWithTimeout(axclrtEvent event, int32_t timeout);
 ```
 
-#### 2.88.2. Parameters
+#### 2.92.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | event | int &#124; None | Event to wait for. |
-| timeout | int | Timeout in milliseconds. -1 waits indefinitely. |
+| timeout | int | Timeout in milliseconds. A negative value, such as -1, waits indefinitely; a value of 0 only queries the Event status once without waiting for completion. |
 
-#### 2.88.3. Returns
+#### 2.92.3. Returns
 
 - `ret`: *int* — The Event was signaled within the timeout. Failure.
 
-#### 2.88.4. Note
+#### 2.92.4. Note
 
 Return type: `int`.
 
-#### 2.88.5. Example
+#### 2.92.5. Example
 
 ```python
 ret = axcl.rt.synchronize_event_with_timeout(event, timeout)
@@ -3963,11 +4171,11 @@ ret = axcl.rt.synchronize_event_with_timeout(event, timeout)
 
 <a id="axcl.rt.create_event_with_flags"></a>
 
-### 2.89. axcl.rt.create_event_with_flags
+### 2.93. axcl.rt.create_event_with_flags
 
 Create an Event on the device associated with the current Context according to the specified timing flags.
 
-#### 2.89.1. Function
+#### 2.93.1. Function
 
 **Python Call**
 
@@ -3981,22 +4189,22 @@ event, ret = axcl.rt.create_event_with_flags(flags)
 axclError axclrtCreateEventWithFlags(axclrtEvent *event, uint32_t flags);
 ```
 
-#### 2.89.2. Parameters
+#### 2.93.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
-| flags | int | Flags argument. |
+| flags | int | `axcl.AXCL_EVENT_DEFAULT`, `axcl.AXCL_EVENT_DISABLE_TIMING` or `axcl.AXCL_EVENT_IPC`.<br><br>`AXCL_EVENT_IPC` enables inter-process synchronization on the same device and disables<br>timing. See `axcl.sample.ipcevent` for a producer/consumer example. |
 
-#### 2.89.3. Returns
+#### 2.93.3. Returns
 
 - `event`: *int* — Receives the created Event handle on success.
 - `ret`: *int* — The Event was created successfully. Failure.
 
-#### 2.89.4. Note
+#### 2.93.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.89.5. Example
+#### 2.93.5. Example
 
 ```python
 event, ret = axcl.rt.create_event_with_flags(flags)
@@ -4006,11 +4214,11 @@ event, ret = axcl.rt.create_event_with_flags(flags)
 
 <a id="axcl.rt.event_elapsed_time"></a>
 
-### 2.90. axcl.rt.event_elapsed_time
+### 2.94. axcl.rt.event_elapsed_time
 
 Calculate the elapsed device time between the latest completed records of two Events.
 
-#### 2.90.1. Function
+#### 2.94.1. Function
 
 **Python Call**
 
@@ -4024,23 +4232,23 @@ ms, ret = axcl.rt.event_elapsed_time(start_event, end_event)
 axclError axclrtEventElapsedTime(float *ms, axclrtEvent startEvent, axclrtEvent endEvent);
 ```
 
-#### 2.90.2. Parameters
+#### 2.94.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | start_event | int &#124; None | Event marking the start point. |
 | end_event | int &#124; None | Event marking the end point. |
 
-#### 2.90.3. Returns
+#### 2.94.3. Returns
 
 - `ms`: *float* — Receives the elapsed time in milliseconds.
 - `ret`: *int* — The elapsed time was returned successfully. Failure.
 
-#### 2.90.4. Note
+#### 2.94.4. Note
 
 Return type: `tuple[float, int]`.
 
-#### 2.90.5. Example
+#### 2.94.5. Example
 
 ```python
 ms, ret = axcl.rt.event_elapsed_time(start_event, end_event)
@@ -4050,11 +4258,11 @@ ms, ret = axcl.rt.event_elapsed_time(start_event, end_event)
 
 <a id="axcl.rt.event_query"></a>
 
-### 2.91. axcl.rt.event_query
+### 2.95. axcl.rt.event_query
 
 Query whether tasks captured by an Event have completed without blocking.
 
-#### 2.91.1. Function
+#### 2.95.1. Function
 
 **Python Call**
 
@@ -4068,22 +4276,22 @@ status, ret = axcl.rt.event_query(event)
 axclError axclrtEventQuery(axclrtEvent event, axclrtEventStatus *status);
 ```
 
-#### 2.91.2. Parameters
+#### 2.95.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | event | int &#124; None | Event handle. |
 
-#### 2.91.3. Returns
+#### 2.95.3. Returns
 
 - `status`: *int* — Receives the Event completion status on success.
 - `ret`: *int* — The status was returned successfully. Failure.
 
-#### 2.91.4. Note
+#### 2.95.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.91.5. Example
+#### 2.95.5. Example
 
 ```python
 status, ret = axcl.rt.event_query(event)
@@ -4093,11 +4301,11 @@ status, ret = axcl.rt.event_query(event)
 
 <a id="axcl.rt.transfer_file"></a>
 
-### 2.92. axcl.rt.transfer_file
+### 2.96. axcl.rt.transfer_file
 
 Transfer one file or remove one Device file.
 
-#### 2.92.1. Function
+#### 2.96.1. Function
 
 **Python Call**
 
@@ -4111,7 +4319,7 @@ ret = axcl.rt.transfer_file(src_path, dst_path, policy)
 axclError axclrtTransferFile(const char *src_path, const char *dst_path, axclrtFileTransferPolicy policy);
 ```
 
-#### 2.92.2. Parameters
+#### 2.96.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -4119,15 +4327,15 @@ axclError axclrtTransferFile(const char *src_path, const char *dst_path, axclrtF
 | dst_path | str &#124; bytes &#124; None | Destination path. This parameter may be None only when `policy` is FILE_TRANSFER_REMOVE_DEVICE_FILE; otherwise it must not be None or empty. |
 | policy | int | File transfer operation. |
 
-#### 2.92.3. Returns
+#### 2.96.3. Returns
 
 - `ret`: *int* — The requested operation completed successfully. Failure.
 
-#### 2.92.4. Note
+#### 2.96.4. Note
 
 Return type: `int`.
 
-#### 2.92.5. Example
+#### 2.96.5. Example
 
 ```python
 ret = axcl.rt.transfer_file(src_path, dst_path, policy)
@@ -4137,11 +4345,11 @@ ret = axcl.rt.transfer_file(src_path, dst_path, policy)
 
 <a id="axcl.rt.transfer_directory"></a>
 
-### 2.93. axcl.rt.transfer_directory
+### 2.97. axcl.rt.transfer_directory
 
 Recursively transfer one directory.
 
-#### 2.93.1. Function
+#### 2.97.1. Function
 
 **Python Call**
 
@@ -4155,7 +4363,7 @@ ret = axcl.rt.transfer_directory(src_dir, dst_dir, policy)
 axclError axclrtTransferDirectory(const char *src_dir, const char *dst_dir, axclrtFileTransferPolicy policy);
 ```
 
-#### 2.93.2. Parameters
+#### 2.97.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -4163,15 +4371,15 @@ axclError axclrtTransferDirectory(const char *src_dir, const char *dst_dir, axcl
 | dst_dir | str &#124; bytes &#124; None | Destination directory path. |
 | policy | int | Directory transfer direction. Removing directories is not supported. |
 
-#### 2.93.3. Returns
+#### 2.97.3. Returns
 
 - `ret`: *int* — The requested operation completed successfully. Failure.
 
-#### 2.93.4. Note
+#### 2.97.4. Note
 
 Return type: `int`.
 
-#### 2.93.5. Example
+#### 2.97.5. Example
 
 ```python
 ret = axcl.rt.transfer_directory(src_dir, dst_dir, policy)
@@ -4181,11 +4389,11 @@ ret = axcl.rt.transfer_directory(src_dir, dst_dir, policy)
 
 <a id="axcl.rt.get_mem_info"></a>
 
-### 2.94. axcl.rt.get_mem_info
+### 2.98. axcl.rt.get_mem_info
 
 Get a snapshot of memory capacity on the device associated with the calling thread's current Context.
 
-#### 2.94.1. Function
+#### 2.98.1. Function
 
 **Python Call**
 
@@ -4199,23 +4407,23 @@ free, total, ret = axcl.rt.get_mem_info(attr)
 axclError axclrtGetMemInfo(axclrtMemAttr attr, size_t *free, size_t *total);
 ```
 
-#### 2.94.2. Parameters
+#### 2.98.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | attr | int | Memory pool to query. |
 
-#### 2.94.3. Returns
+#### 2.98.3. Returns
 
 - `free`: *int* — Optional pointer that receives the number of free bytes.
 - `total`: *int* — Optional pointer that receives the total number of bytes.
 - `ret`: *int* — The requested memory information was returned successfully. Failure.
 
-#### 2.94.4. Note
+#### 2.98.4. Note
 
 Return type: `tuple[int, int, int]`.
 
-#### 2.94.5. Example
+#### 2.98.5. Example
 
 ```python
 free, total, ret = axcl.rt.get_mem_info(attr)
@@ -4225,11 +4433,11 @@ free, total, ret = axcl.rt.get_mem_info(attr)
 
 <a id="axcl.rt.pointer_get_attributes"></a>
 
-### 2.95. axcl.rt.pointer_get_attributes
+### 2.99. axcl.rt.pointer_get_attributes
 
 Get memory allocation attributes.
 
-#### 2.95.1. Function
+#### 2.99.1. Function
 
 **Python Call**
 
@@ -4243,22 +4451,22 @@ attributes, ret = axcl.rt.pointer_get_attributes(ptr)
 axclError axclrtPointerGetAttributes(const void *ptr, axclrtPtrAttributes *attributes);
 ```
 
-#### 2.95.2. Parameters
+#### 2.99.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | ptr | int &#124; None | Address of the beginning or an interior byte of an allocation. Must not be None. |
 
-#### 2.95.3. Returns
+#### 2.99.3. Returns
 
 - `attributes`: *dict* — Receives the pointer attributes.
 - `ret`: *int* — The attributes were returned successfully. Failure.
 
-#### 2.95.4. Note
+#### 2.99.4. Note
 
 Return type: `tuple[dict, int]`.
 
-#### 2.95.5. Example
+#### 2.99.5. Example
 
 ```python
 attributes, ret = axcl.rt.pointer_get_attributes(ptr)
@@ -4268,11 +4476,11 @@ attributes, ret = axcl.rt.pointer_get_attributes(ptr)
 
 <a id="axcl.rt.malloc"></a>
 
-### 2.96. axcl.rt.malloc
+### 2.100. axcl.rt.malloc
 
 Allocate physically contiguous memory on the device associated with the calling thread's current Context.
 
-#### 2.96.1. Function
+#### 2.100.1. Function
 
 **Python Call**
 
@@ -4286,23 +4494,23 @@ dev_ptr, ret = axcl.rt.malloc(size, policy)
 axclError axclrtMalloc(void **devPtr, size_t size, axclrtMemMallocPolicy policy);
 ```
 
-#### 2.96.2. Parameters
+#### 2.100.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | size | int | Number of bytes to allocate. It must be at least 1 and must not exceed the Device CMM single-allocation limit. |
 | policy | int | Device memory allocation policy. |
 
-#### 2.96.3. Returns
+#### 2.100.3. Returns
 
 - `dev_ptr`: *int* — Receives an opaque handle representing Device memory on success.
 - `ret`: *int* — Device memory was allocated successfully. Failure.
 
-#### 2.96.4. Note
+#### 2.100.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.96.5. Example
+#### 2.100.5. Example
 
 ```python
 dev_ptr, ret = axcl.rt.malloc(size, policy)
@@ -4312,11 +4520,11 @@ dev_ptr, ret = axcl.rt.malloc(size, policy)
 
 <a id="axcl.rt.malloc_cached"></a>
 
-### 2.97. axcl.rt.malloc_cached
+### 2.101. axcl.rt.malloc_cached
 
 Allocate cached, physically contiguous memory on the device associated with the current Context.
 
-#### 2.97.1. Function
+#### 2.101.1. Function
 
 **Python Call**
 
@@ -4330,23 +4538,23 @@ dev_ptr, ret = axcl.rt.malloc_cached(size, policy)
 axclError axclrtMallocCached(void **devPtr, size_t size, axclrtMemMallocPolicy policy);
 ```
 
-#### 2.97.2. Parameters
+#### 2.101.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | size | int | Number of bytes to allocate. It must be at least 1 and must not exceed the Device CMM single-allocation limit. |
 | policy | int | Device memory allocation policy. |
 
-#### 2.97.3. Returns
+#### 2.101.3. Returns
 
 - `dev_ptr`: *int* — Receives an opaque handle representing cached Device memory on success.
 - `ret`: *int* — Device memory was allocated successfully. Failure.
 
-#### 2.97.4. Note
+#### 2.101.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.97.5. Example
+#### 2.101.5. Example
 
 ```python
 dev_ptr, ret = axcl.rt.malloc_cached(size, policy)
@@ -4356,11 +4564,11 @@ dev_ptr, ret = axcl.rt.malloc_cached(size, policy)
 
 <a id="axcl.rt.free"></a>
 
-### 2.98. axcl.rt.free
+### 2.102. axcl.rt.free
 
 Free Device memory.
 
-#### 2.98.1. Function
+#### 2.102.1. Function
 
 **Python Call**
 
@@ -4374,21 +4582,21 @@ ret = axcl.rt.free(dev_ptr)
 axclError axclrtFree(void *devPtr);
 ```
 
-#### 2.98.2. Parameters
+#### 2.102.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | dev_ptr | int &#124; None | Base Device memory address returned by axclrtMalloc, axclrtMallocCached, or imported via axclrtIpcMemImportByKey. |
 
-#### 2.98.3. Returns
+#### 2.102.3. Returns
 
 - `ret`: *int* — Device memory was freed successfully. Failure.
 
-#### 2.98.4. Note
+#### 2.102.4. Note
 
 Return type: `int`.
 
-#### 2.98.5. Example
+#### 2.102.5. Example
 
 ```python
 ret = axcl.rt.free(dev_ptr)
@@ -4398,11 +4606,11 @@ ret = axcl.rt.free(dev_ptr)
 
 <a id="axcl.rt.mem_flush"></a>
 
-### 2.99. axcl.rt.mem_flush
+### 2.103. axcl.rt.mem_flush
 
 Write cached data for a Device memory range back to DDR.
 
-#### 2.99.1. Function
+#### 2.103.1. Function
 
 **Python Call**
 
@@ -4416,22 +4624,22 @@ ret = axcl.rt.mem_flush(dev_ptr, size)
 axclError axclrtMemFlush(void *devPtr, size_t size);
 ```
 
-#### 2.99.2. Parameters
+#### 2.103.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | dev_ptr | int &#124; None | Device memory handle at which the range begins. |
 | size | int | Number of bytes to flush. It must be at least 1 and the range must lie within one allocated Device memory block. |
 
-#### 2.99.3. Returns
+#### 2.103.3. Returns
 
 - `ret`: *int* — The cache range was flushed successfully. Failure.
 
-#### 2.99.4. Note
+#### 2.103.4. Note
 
 Return type: `int`.
 
-#### 2.99.5. Example
+#### 2.103.5. Example
 
 ```python
 ret = axcl.rt.mem_flush(dev_ptr, size)
@@ -4441,11 +4649,11 @@ ret = axcl.rt.mem_flush(dev_ptr, size)
 
 <a id="axcl.rt.mem_invalidate"></a>
 
-### 2.100. axcl.rt.mem_invalidate
+### 2.104. axcl.rt.mem_invalidate
 
 Invalidate cached data for a Device memory range.
 
-#### 2.100.1. Function
+#### 2.104.1. Function
 
 **Python Call**
 
@@ -4459,22 +4667,22 @@ ret = axcl.rt.mem_invalidate(dev_ptr, size)
 axclError axclrtMemInvalidate(void *devPtr, size_t size);
 ```
 
-#### 2.100.2. Parameters
+#### 2.104.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | dev_ptr | int &#124; None | Device memory handle at which the range to invalidate begins. |
 | size | int | Number of bytes to process. It must be at least 1 and the range must lie within one allocated Device memory block. |
 
-#### 2.100.3. Returns
+#### 2.104.3. Returns
 
 - `ret`: *int* — The cache range was invalidated successfully. Failure.
 
-#### 2.100.4. Note
+#### 2.104.4. Note
 
 Return type: `int`.
 
-#### 2.100.5. Example
+#### 2.104.5. Example
 
 ```python
 ret = axcl.rt.mem_invalidate(dev_ptr, size)
@@ -4484,11 +4692,11 @@ ret = axcl.rt.mem_invalidate(dev_ptr, size)
 
 <a id="axcl.rt.malloc_host"></a>
 
-### 2.101. axcl.rt.malloc_host
+### 2.105. axcl.rt.malloc_host
 
 Allocate Host virtual memory.
 
-#### 2.101.1. Function
+#### 2.105.1. Function
 
 **Python Call**
 
@@ -4502,22 +4710,22 @@ host_ptr, ret = axcl.rt.malloc_host(size)
 axclError axclrtMallocHost(void **hostPtr, size_t size);
 ```
 
-#### 2.101.2. Parameters
+#### 2.105.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | size | int | Number of bytes to allocate. Must be greater than 0. |
 
-#### 2.101.3. Returns
+#### 2.105.3. Returns
 
 - `host_ptr`: *int* — Receives a Host-accessible virtual address on success.
 - `ret`: *int* — Host memory was allocated successfully. Failure.
 
-#### 2.101.4. Note
+#### 2.105.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.101.5. Example
+#### 2.105.5. Example
 
 ```python
 host_ptr, ret = axcl.rt.malloc_host(size)
@@ -4527,11 +4735,11 @@ host_ptr, ret = axcl.rt.malloc_host(size)
 
 <a id="axcl.rt.free_host"></a>
 
-### 2.102. axcl.rt.free_host
+### 2.106. axcl.rt.free_host
 
 Free Host virtual memory allocated by axclrtMallocHost.
 
-#### 2.102.1. Function
+#### 2.106.1. Function
 
 **Python Call**
 
@@ -4545,21 +4753,21 @@ ret = axcl.rt.free_host(host_ptr)
 axclError axclrtFreeHost(void *hostPtr);
 ```
 
-#### 2.102.2. Parameters
+#### 2.106.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | host_ptr | int &#124; None | Base Host virtual address returned by axclrtMallocHost. Must not be None. |
 
-#### 2.102.3. Returns
+#### 2.106.3. Returns
 
 - `ret`: *int* — Host memory was freed successfully. Failure.
 
-#### 2.102.4. Note
+#### 2.106.4. Note
 
 Return type: `int`.
 
-#### 2.102.5. Example
+#### 2.106.5. Example
 
 ```python
 ret = axcl.rt.free_host(host_ptr)
@@ -4569,11 +4777,11 @@ ret = axcl.rt.free_host(host_ptr)
 
 <a id="axcl.rt.memset"></a>
 
-### 2.103. axcl.rt.memset
+### 2.107. axcl.rt.memset
 
 Synchronously set bytes in Device memory to a value.
 
-#### 2.103.1. Function
+#### 2.107.1. Function
 
 **Python Call**
 
@@ -4587,7 +4795,7 @@ ret = axcl.rt.memset(dev_ptr, value, count)
 axclError axclrtMemset(void *devPtr, uint8_t value, size_t count);
 ```
 
-#### 2.103.2. Parameters
+#### 2.107.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -4595,15 +4803,15 @@ axclError axclrtMemset(void *devPtr, uint8_t value, size_t count);
 | value | int | Byte value to write. |
 | count | int | Number of bytes to set. It must be at least 1 and the range must lie within one allocated Device memory block. |
 
-#### 2.103.3. Returns
+#### 2.107.3. Returns
 
 - `ret`: *int* — The Device memory was set successfully. Failure.
 
-#### 2.103.4. Note
+#### 2.107.4. Note
 
 Return type: `int`.
 
-#### 2.103.5. Example
+#### 2.107.5. Example
 
 ```python
 ret = axcl.rt.memset(dev_ptr, value, count)
@@ -4613,11 +4821,11 @@ ret = axcl.rt.memset(dev_ptr, value, count)
 
 <a id="axcl.rt.memcpy"></a>
 
-### 2.104. axcl.rt.memcpy
+### 2.108. axcl.rt.memcpy
 
 Synchronously copy bytes between Host or Device memory.
 
-#### 2.104.1. Function
+#### 2.108.1. Function
 
 **Python Call**
 
@@ -4631,7 +4839,7 @@ ret = axcl.rt.memcpy(dst_ptr, src_ptr, count, kind)
 axclError axclrtMemcpy(void *dstPtr, const void *srcPtr, size_t count, axclrtMemcpyKind kind);
 ```
 
-#### 2.104.2. Parameters
+#### 2.108.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -4640,15 +4848,15 @@ axclError axclrtMemcpy(void *dstPtr, const void *srcPtr, size_t count, axclrtMem
 | count | int | Number of bytes to copy. Must be greater than 0. |
 | kind | int | Copy direction and address types. |
 
-#### 2.104.3. Returns
+#### 2.108.3. Returns
 
 - `ret`: *int* — The copy completed successfully. Failure.
 
-#### 2.104.4. Note
+#### 2.108.4. Note
 
 Return type: `int`.
 
-#### 2.104.5. Example
+#### 2.108.5. Example
 
 ```python
 ret = axcl.rt.memcpy(dst_ptr, src_ptr, count, kind)
@@ -4658,11 +4866,11 @@ ret = axcl.rt.memcpy(dst_ptr, src_ptr, count, kind)
 
 <a id="axcl.rt.memcmp"></a>
 
-### 2.105. axcl.rt.memcmp
+### 2.109. axcl.rt.memcmp
 
 Synchronously determine whether two Device memory ranges contain identical bytes.
 
-#### 2.105.1. Function
+#### 2.109.1. Function
 
 **Python Call**
 
@@ -4676,7 +4884,7 @@ ret = axcl.rt.memcmp(dev_ptr1, dev_ptr2, count)
 axclError axclrtMemcmp(const void *devPtr1, const void *devPtr2, size_t count);
 ```
 
-#### 2.105.2. Parameters
+#### 2.109.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -4684,15 +4892,15 @@ axclError axclrtMemcmp(const void *devPtr1, const void *devPtr2, size_t count);
 | dev_ptr2 | int &#124; None | Address of the second Device memory range. |
 | count | int | Number of bytes to compare. It must be at least 1 and each range must lie within one allocated Device memory block. |
 
-#### 2.105.3. Returns
+#### 2.109.3. Returns
 
 - `ret`: *int* — The compared bytes are equal. The bytes are different or the comparison failed.
 
-#### 2.105.4. Note
+#### 2.109.4. Note
 
 Return type: `int`.
 
-#### 2.105.5. Example
+#### 2.109.5. Example
 
 ```python
 ret = axcl.rt.memcmp(dev_ptr1, dev_ptr2, count)
@@ -4702,14 +4910,14 @@ ret = axcl.rt.memcmp(dev_ptr1, dev_ptr2, count)
 
 <a id="axcl.rt.memset_async"></a>
 
-### 2.106. axcl.rt.memset_async
+### 2.110. axcl.rt.memset_async
 
 Asynchronously submit a Device memory set operation to a specified Stream.
 
 The binding does not retain the Device buffer. `dev_ptr` must remain valid until
 `axcl.rt.synchronize_stream(stream)` returns successfully.
 
-#### 2.106.1. Function
+#### 2.110.1. Function
 
 **Python Call**
 
@@ -4723,7 +4931,7 @@ ret = axcl.rt.memset_async(dev_ptr, value, count, stream)
 axclError axclrtMemsetAsync(void *devPtr, uint8_t value, size_t count, axclrtStream stream);
 ```
 
-#### 2.106.2. Parameters
+#### 2.110.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -4732,15 +4940,15 @@ axclError axclrtMemsetAsync(void *devPtr, uint8_t value, size_t count, axclrtStr
 | count | int | Number of bytes to set. It must be at least 1 and the range must lie within one allocated Device memory block. |
 | stream | int &#124; None | Stream that receives the operation. |
 
-#### 2.106.3. Returns
+#### 2.110.3. Returns
 
 - `ret`: *int* — The operation was submitted successfully. Failure.
 
-#### 2.106.4. Note
+#### 2.110.4. Note
 
 Return type: `int`.
 
-#### 2.106.5. Example
+#### 2.110.5. Example
 
 ```python
 ret = axcl.rt.memset_async(dev_ptr, value, count, stream)
@@ -4750,7 +4958,7 @@ ret = axcl.rt.memset_async(dev_ptr, value, count, stream)
 
 <a id="axcl.rt.memcpy_async"></a>
 
-### 2.107. axcl.rt.memcpy_async
+### 2.111. axcl.rt.memcpy_async
 
 Asynchronously submit a Host or Device memory copy to a specified Stream.
 
@@ -4758,7 +4966,7 @@ The binding does not retain the source or destination buffer. `dst_ptr` and
 `src_ptr` must remain valid until `axcl.rt.synchronize_stream(stream)` returns
 successfully. Pass integer addresses; the binding does not copy Python buffers.
 
-#### 2.107.1. Function
+#### 2.111.1. Function
 
 **Python Call**
 
@@ -4772,7 +4980,7 @@ ret = axcl.rt.memcpy_async(dst_ptr, src_ptr, count, kind, stream)
 axclError axclrtMemcpyAsync(void *dstPtr, const void *srcPtr, size_t count, axclrtMemcpyKind kind, axclrtStream stream);
 ```
 
-#### 2.107.2. Parameters
+#### 2.111.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -4782,15 +4990,15 @@ axclError axclrtMemcpyAsync(void *dstPtr, const void *srcPtr, size_t count, axcl
 | kind | int | Copy direction and address types. AXCL_MEMCPY_DEVICE_TO_DEVICE is supported within the same device and between different devices on the same card. |
 | stream | int &#124; None | Stream that receives the copy operation. |
 
-#### 2.107.3. Returns
+#### 2.111.3. Returns
 
 - `ret`: *int* — The copy was submitted successfully. Failure.
 
-#### 2.107.4. Note
+#### 2.111.4. Note
 
 Return type: `int`.
 
-#### 2.107.5. Example
+#### 2.111.5. Example
 
 ```python
 ret = axcl.rt.memcpy_async(dst_ptr, src_ptr, count, kind, stream)
@@ -4800,14 +5008,14 @@ ret = axcl.rt.memcpy_async(dst_ptr, src_ptr, count, kind, stream)
 
 <a id="axcl.rt.memcmp_async"></a>
 
-### 2.108. axcl.rt.memcmp_async
+### 2.112. axcl.rt.memcmp_async
 
 Asynchronously submit a comparison of two Device memory ranges to a specified Stream.
 
 The binding does not retain the Device ranges. `dev_ptr1` and `dev_ptr2` must remain
 valid until `axcl.rt.synchronize_stream(stream)` returns successfully.
 
-#### 2.108.1. Function
+#### 2.112.1. Function
 
 **Python Call**
 
@@ -4821,7 +5029,7 @@ ret = axcl.rt.memcmp_async(dev_ptr1, dev_ptr2, count, stream)
 axclError axclrtMemcmpAsync(const void *devPtr1, const void *devPtr2, size_t count, axclrtStream stream);
 ```
 
-#### 2.108.2. Parameters
+#### 2.112.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -4830,15 +5038,15 @@ axclError axclrtMemcmpAsync(const void *devPtr1, const void *devPtr2, size_t cou
 | count | int | Number of bytes to compare. It must be at least 1 and each range must lie within one allocated Device memory block. |
 | stream | int &#124; None | Stream that receives the comparison operation. |
 
-#### 2.108.3. Returns
+#### 2.112.3. Returns
 
 - `ret`: *int* — The comparison was submitted successfully. Failure.
 
-#### 2.108.4. Note
+#### 2.112.4. Note
 
 Return type: `int`.
 
-#### 2.108.5. Example
+#### 2.112.5. Example
 
 ```python
 ret = axcl.rt.memcmp_async(dev_ptr1, dev_ptr2, count, stream)
@@ -4848,11 +5056,11 @@ ret = axcl.rt.memcmp_async(dev_ptr1, dev_ptr2, count, stream)
 
 <a id="axcl.rt.memcpy2d"></a>
 
-### 2.109. axcl.rt.memcpy2d
+### 2.113. axcl.rt.memcpy2d
 
 Synchronously copy a 2D rectangle between Host and Device memory.
 
-#### 2.109.1. Function
+#### 2.113.1. Function
 
 **Python Call**
 
@@ -4866,7 +5074,7 @@ ret = axcl.rt.memcpy2d(dst_ptr, dpitch, src_ptr, spitch, width, height, kind)
 axclError axclrtMemcpy2d(void *dstPtr, size_t dpitch, const void *srcPtr, size_t spitch, size_t width, size_t height, axclrtMemcpyKind kind);
 ```
 
-#### 2.109.2. Parameters
+#### 2.113.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -4878,22 +5086,29 @@ axclError axclrtMemcpy2d(void *dstPtr, size_t dpitch, const void *srcPtr, size_t
 | height | int | Number of rows. Must be greater than 0 and not exceed UINT32_MAX. |
 | kind | int | `AXCL_MEMCPY_HOST_TO_DEVICE` or `AXCL_MEMCPY_DEVICE_TO_HOST`. |
 
-#### 2.109.3. Returns
+#### 2.113.3. Returns
 
 - `ret`: *int* — The copy completed successfully. Failure.
 
-.. note::
-
-    - Addresses are integers; Python buffer objects are not accepted. The caller keeps the memory alive
-      until the call returns.
-    - On devices that are not DMA coherent, a Device-to-Host copy into plain Host memory requires memory
-      from `axcl.rt.malloc_host` unless both pitches equal `width` or `height` is 1.
-
-#### 2.109.4. Note
+#### 2.113.4. Note
 
 Return type: `int`.
 
-#### 2.109.5. Example
+:::{note}
+- The caller must check `dpitch`, `spitch`, `width`, and `height` before calling: each must be in the C `size_t`
+  range `0 <= value <= 2**(8 * ctypes.sizeof(ctypes.c_size_t)) - 1` (`2**64 - 1` on a
+  64-bit Host), and must also satisfy the stricter parameter limits above.
+- The Python binding does not check this integer range. ctypes may wrap negative or oversized
+  integers before the C call, so an invalid input may still modify destination memory and
+  return success. A successful return does not validate the original Python integers.
+  Check values before constructing ctypes scalars or arrays too, since those may already wrap.
+- Addresses are integers; Python buffer objects are not accepted. The caller keeps the memory alive
+  until the call returns.
+- On devices that are not DMA coherent, a Device-to-Host copy into plain Host memory requires memory
+  from `axcl.rt.malloc_host` unless both pitches equal `width` or `height` is 1.
+:::
+
+#### 2.113.5. Example
 
 ```python
 ret = axcl.rt.memcpy2d(dev_ptr, 2048, host_ptr, 1024, 1000, 256, AXCL_MEMCPY_HOST_TO_DEVICE)
@@ -4903,11 +5118,11 @@ ret = axcl.rt.memcpy2d(dev_ptr, 2048, host_ptr, 1024, 1000, 256, AXCL_MEMCPY_HOS
 
 <a id="axcl.rt.memcpy2d_async"></a>
 
-### 2.110. axcl.rt.memcpy2d_async
+### 2.114. axcl.rt.memcpy2d_async
 
 Asynchronously submit a 2D rectangle copy between Host and Device memory to a specified Stream.
 
-#### 2.110.1. Function
+#### 2.114.1. Function
 
 **Python Call**
 
@@ -4921,7 +5136,7 @@ ret = axcl.rt.memcpy2d_async(dst_ptr, dpitch, src_ptr, spitch, width, height, ki
 axclError axclrtMemcpy2dAsync(void *dstPtr, size_t dpitch, const void *srcPtr, size_t spitch, size_t width, size_t height, axclrtMemcpyKind kind, axclrtStream stream);
 ```
 
-#### 2.110.2. Parameters
+#### 2.114.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -4934,22 +5149,29 @@ axclError axclrtMemcpy2dAsync(void *dstPtr, size_t dpitch, const void *srcPtr, s
 | kind | int | `AXCL_MEMCPY_HOST_TO_DEVICE` or `AXCL_MEMCPY_DEVICE_TO_HOST`. |
 | stream | int &#124; None | Stream that receives the copy operation. Must not be None. |
 
-#### 2.110.3. Returns
+#### 2.114.3. Returns
 
 - `ret`: *int* — The copy was submitted successfully. Failure.
 
-.. note::
-
-    - A successful return means only that the copy was submitted. Errors raised while it executes are
-      reported by the next `axcl.rt.synchronize_stream` on `stream`.
-    - Both memory ranges must stay valid, and the Host range must not be accessed, until `stream` is
-      synchronized.
-
-#### 2.110.4. Note
+#### 2.114.4. Note
 
 Return type: `int`.
 
-#### 2.110.5. Example
+:::{note}
+- The caller must check `dpitch`, `spitch`, `width`, and `height` before calling: each must be in the C `size_t`
+  range `0 <= value <= 2**(8 * ctypes.sizeof(ctypes.c_size_t)) - 1` (`2**64 - 1` on a
+  64-bit Host), and must also satisfy the stricter parameter limits above.
+- The Python binding does not check this integer range. ctypes may wrap negative or oversized
+  integers before the C call, so an invalid input may still modify destination memory and
+  return success. A successful return does not validate the original Python integers.
+  Check values before constructing ctypes scalars or arrays too, since those may already wrap.
+- A successful return means only that the copy was submitted. Errors raised while it executes are
+  reported by the next `axcl.rt.synchronize_stream` on `stream`.
+- Both memory ranges must stay valid, and the Host range must not be accessed, until `stream` is
+  synchronized.
+:::
+
+#### 2.114.5. Example
 
 ```python
 ret = axcl.rt.memcpy2d_async(host_ptr, 1024, dev_ptr, 2048, 1000, 256, AXCL_MEMCPY_DEVICE_TO_HOST, stream)
@@ -4958,13 +5180,159 @@ ret = axcl.rt.synchronize_stream(stream)
 
 <br>
 
+<a id="axcl.rt.memcpy_batch"></a>
+
+### 2.115. axcl.rt.memcpy_batch
+
+Copy many independent memory segments between Host and Device in one call.
+
+#### 2.115.1. Function
+
+**Python Call**
+
+```python
+ret = axcl.rt.memcpy_batch(dsts, srcs, sizes, num_batches, attrs, attrs_indexes, num_attrs)
+```
+
+**C++ Prototype**
+
+```cpp
+axclError axclrtMemcpyBatch(void **dsts, void **srcs, size_t *sizes, size_t numBatches, axclrtMemcpyBatchAttr *attrs, size_t *attrsIndexes, size_t numAttrs);
+```
+
+#### 2.115.2. Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| dsts | Unannotated | `num_batches` destination addresses: a list, a ctypes array, or the address of one. |
+| srcs | Unannotated | `num_batches` source addresses: a list, a ctypes array, or the address of one. |
+| sizes | Unannotated | `num_batches` byte counts. A count of 0 skips that segment entirely. |
+| num_batches | int | Number of segments. Must be between 1 and 256. |
+| attrs | Unannotated | `num_attrs` location declarations, each an `axclrtMemcpyBatchAttr` or a dict. |
+| attrs_indexes | Unannotated | `num_attrs` segment indexes. The first must be 0, the values must increase strictly, and the last must be below `num_batches`. |
+| num_attrs | int | Number of entries in `attrs` and `attrs_indexes`. Between 1 and `num_batches`. |
+
+#### 2.115.3. Returns
+
+- `ret`: *int* — 0 on success, otherwise a failure code.
+
+#### 2.115.4. Note
+
+Return type: `int`.
+
+:::{note}
+- The caller must check `num_batches`, `num_attrs`, and every element of `sizes` and `attrs_indexes` before calling: each must be in the C `size_t`
+  range `0 <= value <= 2**(8 * ctypes.sizeof(ctypes.c_size_t)) - 1` (`2**64 - 1` on a
+  64-bit Host), and must also satisfy the stricter parameter limits above.
+- The Python binding does not check this integer range. ctypes may wrap negative or oversized
+  integers before the C call, so an invalid input may still modify destination memory and
+  return success. A successful return does not validate the original Python integers.
+  Check values before constructing ctypes scalars or arrays too, since those may already wrap.
+- The whole batch must move in one direction and the Device side of every segment must belong to
+  the device of the calling thread's current Context.
+- Host to Host and Device to Device are not supported in this release.
+- A declared location must match what the pointer really is. These three types are not interchangeable:
+
+  - `AXCL_MEM_LOCATION_TYPE_HOST`: memory from `axcl.rt.malloc_host`.
+  - `AXCL_MEM_LOCATION_TYPE_UNREGISTERED`: ordinary memory.
+  - `AXCL_MEM_LOCATION_TYPE_DEVICE`: memory from `axcl.rt.malloc` or `axcl.rt.malloc_cached`.
+
+  Use `axcl.rt.pointer_get_attributes` when the type of a pointer is not known.
+- Segments may execute concurrently in any order, so no two destination ranges may overlap and
+  no destination range may overlap any source range.
+- On failure the content of both sides is undefined: a batch can stop partway, so retry or
+  abandon it as a whole.
+:::
+
+#### 2.115.5. Example
+
+```python
+attr = {"dst_loc": {"type": AXCL_MEM_LOCATION_TYPE_DEVICE, "id": 0},
+        "src_loc": {"type": AXCL_MEM_LOCATION_TYPE_HOST, "id": -1}}
+ret = axcl.rt.memcpy_batch([dev0, dev1], [host0, host1], [4096, 4096], 2, [attr], [0], 1)
+```
+
+<br>
+
+<a id="axcl.rt.memcpy_batch_async"></a>
+
+### 2.116. axcl.rt.memcpy_batch_async
+
+Asynchronously submit a batch of independent memory copies to a specified Stream.
+
+The binding does not retain any of the memory. Both ranges of every segment must remain valid until
+`axcl.rt.synchronize_stream(stream)` returns successfully.
+
+#### 2.116.1. Function
+
+**Python Call**
+
+```python
+ret = axcl.rt.memcpy_batch_async(dsts, srcs, sizes, num_batches, attrs, attrs_indexes, num_attrs, stream)
+```
+
+**C++ Prototype**
+
+```cpp
+axclError axclrtMemcpyBatchAsync(void **dsts, void **srcs, size_t *sizes, size_t numBatches, axclrtMemcpyBatchAttr *attrs, size_t *attrsIndexes, size_t numAttrs, axclrtStream stream);
+```
+
+#### 2.116.2. Parameters
+
+| Name | Type | Description |
+|---|---|---|
+| dsts | Unannotated | `num_batches` destination addresses: a list, a ctypes array, or the address of one. |
+| srcs | Unannotated | `num_batches` source addresses: a list, a ctypes array, or the address of one. |
+| sizes | Unannotated | `num_batches` byte counts. A count of 0 skips that segment entirely. |
+| num_batches | int | Number of segments. Must be between 1 and 256. |
+| attrs | Unannotated | `num_attrs` location declarations, each an `axclrtMemcpyBatchAttr` or a dict. |
+| attrs_indexes | Unannotated | `num_attrs` segment indexes into the unmodified arrays above. |
+| num_attrs | int | Number of entries in `attrs` and `attrs_indexes`. Between 1 and `num_batches`. |
+| stream | int &#124; None | Stream that receives the batch. Must not be 0 unless every size is 0. |
+
+#### 2.116.3. Returns
+
+- `ret`: *int* — 0 once submitted, otherwise a failure code.
+
+#### 2.116.4. Note
+
+Return type: `int`.
+
+:::{note}
+- The caller must check `num_batches`, `num_attrs`, and every element of `sizes` and `attrs_indexes` before calling: each must be in the C `size_t`
+  range `0 <= value <= 2**(8 * ctypes.sizeof(ctypes.c_size_t)) - 1` (`2**64 - 1` on a
+  64-bit Host), and must also satisfy the stricter parameter limits above.
+- The Python binding does not check this integer range. ctypes may wrap negative or oversized
+  integers before the C call, so an invalid input may still modify destination memory and
+  return success. A successful return does not validate the original Python integers.
+  Check values before constructing ctypes scalars or arrays too, since those may already wrap.
+- A successful return means only that the batch was submitted. Errors raised while it executes
+  are reported by the next `axcl.rt.synchronize_stream(stream)`.
+- The Device side of every segment must belong to the device associated with `stream`, not to
+  the current Context.
+- A FAILED return does not mean the batch was not submitted either: the request may already
+  have reached the Device and the copy may still run.
+- Until the stream is synchronized, both ranges of every segment must stay valid and the Host
+  side must not be accessed, exactly as after a successful return.
+- Every other constraint of `axcl.rt.memcpy_batch` applies here too.
+:::
+
+#### 2.116.5. Example
+
+```python
+ret = axcl.rt.memcpy_batch_async([dev0, dev1], [host0, host1], [4096, 4096], 2, [attr], [0], 1, stream)
+ret = axcl.rt.synchronize_stream(stream)
+```
+
+<br>
+
 <a id="axcl.rt.mem_get_address_range"></a>
 
-### 2.111. axcl.rt.mem_get_address_range
+### 2.117. axcl.rt.mem_get_address_range
 
 Get the base handle and size of an allocation or external registration managed by AXCL runtime.
 
-#### 2.111.1. Function
+#### 2.117.1. Function
 
 **Python Call**
 
@@ -4978,23 +5346,23 @@ base, size, ret = axcl.rt.mem_get_address_range(ptr)
 axclError axclrtMemGetAddressRange(void *ptr, void **base, size_t *size);
 ```
 
-#### 2.111.2. Parameters
+#### 2.117.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | ptr | int &#124; None | Address of the beginning or an interior byte of an allocation or registration. |
 
-#### 2.111.3. Returns
+#### 2.117.3. Returns
 
 - `base`: *int* — Receives its base handle.
 - `size`: *int* — Receives its total allocated or registered size in bytes.
 - `ret`: *int* — The base address and size were returned successfully. Failure.
 
-#### 2.111.4. Note
+#### 2.117.4. Note
 
 Return type: `tuple[int, int, int]`.
 
-#### 2.111.5. Example
+#### 2.117.5. Example
 
 ```python
 base, size, ret = axcl.rt.mem_get_address_range(ptr)
@@ -5004,11 +5372,11 @@ base, size, ret = axcl.rt.mem_get_address_range(ptr)
 
 <a id="axcl.rt.mem_get_dev_addr"></a>
 
-### 2.112. axcl.rt.mem_get_dev_addr
+### 2.118. axcl.rt.mem_get_dev_addr
 
 Export underlying device physical and virtual addresses from a device memory handle.
 
-#### 2.112.1. Function
+#### 2.118.1. Function
 
 **Python Call**
 
@@ -5022,23 +5390,23 @@ desc, ret = axcl.rt.mem_get_dev_addr(dev_ptr, access_size)
 axclError axclrtMemGetDevAddr(const void *devPtr, uint64_t access_size, axclrtDevMemDesc *desc);
 ```
 
-#### 2.112.2. Parameters
+#### 2.118.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | dev_ptr | int &#124; None | Valid device memory handle (base handle or interior slice) managed by the AXCL runtime. |
 | access_size | int | Expected byte span to access. If 0, remaining slice length is exported. Must not exceed the number of bytes from `dev_ptr` to the end of its allocation or registration. Default: `0`. |
 
-#### 2.112.3. Returns
+#### 2.118.3. Returns
 
 - `desc`: *dict* — Receives physical/virtual address descriptor.
 - `ret`: *int* — The device addresses were returned successfully. Failure.
 
-#### 2.112.4. Note
+#### 2.118.4. Note
 
 Return type: `tuple[dict, int]`.
 
-#### 2.112.5. Example
+#### 2.118.5. Example
 
 ```python
 desc, ret = axcl.rt.mem_get_dev_addr(dev_ptr, access_size)
@@ -5048,11 +5416,11 @@ desc, ret = axcl.rt.mem_get_dev_addr(dev_ptr, access_size)
 
 <a id="axcl.rt.mem_map_dev_addr"></a>
 
-### 2.113. axcl.rt.mem_map_dev_addr
+### 2.119. axcl.rt.mem_map_dev_addr
 
 Register external device memory as a temporary mapped device pointer.
 
-#### 2.113.1. Function
+#### 2.119.1. Function
 
 **Python Call**
 
@@ -5066,22 +5434,22 @@ dev_ptr, ret = axcl.rt.mem_map_dev_addr(desc)
 axclError axclrtMemMapDevAddr(const axclrtDevMemDesc *desc, void **devPtr);
 ```
 
-#### 2.113.2. Parameters
+#### 2.119.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | desc | dict &#124; None | Descriptor describing the interval's Device PA, optional Native Device VA, size, and device ID. Must not be None. `size` and `device_pa` must be nonzero, `flags` must be 0, and `device_id` must identify a device that is active in the calling process. |
 
-#### 2.113.3. Returns
+#### 2.119.3. Returns
 
 - `dev_ptr`: *int* — Receives the base handle of this registration, whose offset 0 corresponds to `device_pa`. Pass this exact value to axclrtMemUnmapDevAddr.
 - `ret`: *int* — The external device memory was registered successfully. Failure.
 
-#### 2.113.4. Note
+#### 2.119.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.113.5. Example
+#### 2.119.5. Example
 
 ```python
 dev_ptr, ret = axcl.rt.mem_map_dev_addr(desc)
@@ -5091,11 +5459,11 @@ dev_ptr, ret = axcl.rt.mem_map_dev_addr(desc)
 
 <a id="axcl.rt.mem_unmap_dev_addr"></a>
 
-### 2.114. axcl.rt.mem_unmap_dev_addr
+### 2.120. axcl.rt.mem_unmap_dev_addr
 
 Unregister an external device memory registered via axclrtMemMapDevAddr.
 
-#### 2.114.1. Function
+#### 2.120.1. Function
 
 **Python Call**
 
@@ -5109,21 +5477,21 @@ ret = axcl.rt.mem_unmap_dev_addr(dev_ptr)
 axclError axclrtMemUnmapDevAddr(void *devPtr);
 ```
 
-#### 2.114.2. Parameters
+#### 2.120.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | dev_ptr | int &#124; None | Base device pointer returned by axclrtMemMapDevAddr. Must not be None. |
 
-#### 2.114.3. Returns
+#### 2.120.3. Returns
 
 - `ret`: *int* — The external device memory was unregistered successfully. Failure.
 
-#### 2.114.4. Note
+#### 2.120.4. Note
 
 Return type: `int`.
 
-#### 2.114.5. Example
+#### 2.120.5. Example
 
 ```python
 ret = axcl.rt.mem_unmap_dev_addr(dev_ptr)
@@ -5133,11 +5501,11 @@ ret = axcl.rt.mem_unmap_dev_addr(dev_ptr)
 
 <a id="axcl.rt.ipc_mem_get_export_key"></a>
 
-### 2.115. axcl.rt.ipc_mem_get_export_key
+### 2.121. axcl.rt.ipc_mem_get_export_key
 
 Export an IPC memory sharing key for a device memory allocation.
 
-#### 2.115.1. Function
+#### 2.121.1. Function
 
 **Python Call**
 
@@ -5151,7 +5519,7 @@ key, ret = axcl.rt.ipc_mem_get_export_key(dev_ptr, len, flags)
 axclError axclrtIpcMemGetExportKey(void *devPtr, char *key, size_t len, uint32_t flags);
 ```
 
-#### 2.115.2. Parameters
+#### 2.121.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -5159,16 +5527,16 @@ axclError axclrtIpcMemGetExportKey(void *devPtr, char *key, size_t len, uint32_t
 | len | int | Length of the key buffer in bytes, must be exactly AXCL_IPC_KEY_MAX_LEN. Default: `65`. |
 | flags | int | Export flags. Must be either AXCL_IPC_EXPORT_FLAG_DEFAULT or AXCL_IPC_EXPORT_FLAG_DISABLE_PID_VALIDATION. Default: `0`. |
 
-#### 2.115.3. Returns
+#### 2.121.3. Returns
 
 - `key`: *str* — Exported IPC key string.
 - `ret`: *int* — The device memory was exported and its IPC key was returned. Failure.
 
-#### 2.115.4. Note
+#### 2.121.4. Note
 
 Return type: `tuple[str, int]`.
 
-#### 2.115.5. Example
+#### 2.121.5. Example
 
 ```python
 key, ret = axcl.rt.ipc_mem_get_export_key(dev_ptr, len, flags)
@@ -5178,11 +5546,11 @@ key, ret = axcl.rt.ipc_mem_get_export_key(dev_ptr, len, flags)
 
 <a id="axcl.rt.ipc_mem_set_import_pid"></a>
 
-### 2.116. axcl.rt.ipc_mem_set_import_pid
+### 2.122. axcl.rt.ipc_mem_set_import_pid
 
 Set target TGID whitelist for an exported IPC memory key.
 
-#### 2.116.1. Function
+#### 2.122.1. Function
 
 **Python Call**
 
@@ -5196,37 +5564,37 @@ ret = axcl.rt.ipc_mem_set_import_pid(key, tgid_list, num)
 axclError axclrtIpcMemSetImportPid(const char *key, const int32_t *tgid_list, uint32_t num);
 ```
 
-#### 2.116.2. Parameters
+#### 2.122.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | key | str &#124; bytes &#124; None | Null-terminated IPC key string returned by axclrtIpcMemGetExportKey. Must not be None. |
-| tgid_list | int | Array of target process Host TGIDs (bare TGIDs). |
+| tgid_list | list[int] &#124; tuple[int, ...] &#124; _ctypes.Array[ctypes.c_int] &#124; int &#124; None | Target process Host TGIDs (bare TGIDs): a `list[int]` or `tuple[int, ...]`, a `c_int32` ctypes array, or a raw C buffer address (`int`; do not pass a bare PID integer). |
 | num | int | Number of target Host TGIDs in `tgid_list` (1 <= num <= AXCL_IPC_MAX_TARGETS). |
 
-#### 2.116.3. Returns
+#### 2.122.3. Returns
 
 - `ret`: *int* — The import whitelist for `key` was set successfully. Failure.
 
-#### 2.116.4. Note
+#### 2.122.4. Note
 
 Return type: `int`.
 
-#### 2.116.5. Example
+#### 2.122.5. Example
 
 ```python
-ret = axcl.rt.ipc_mem_set_import_pid(key, tgid_list, num)
+ret = axcl.rt.ipc_mem_set_import_pid(key, [tgid], 1)
 ```
 
 <br>
 
 <a id="axcl.rt.ipc_mem_import_by_key"></a>
 
-### 2.117. axcl.rt.ipc_mem_import_by_key
+### 2.123. axcl.rt.ipc_mem_import_by_key
 
 Import an IPC memory handle into the calling process by key.
 
-#### 2.117.1. Function
+#### 2.123.1. Function
 
 **Python Call**
 
@@ -5240,22 +5608,22 @@ dev_ptr, ret = axcl.rt.ipc_mem_import_by_key(key)
 axclError axclrtIpcMemImportByKey(void **devPtr, const char *key);
 ```
 
-#### 2.117.2. Parameters
+#### 2.123.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | key | str &#124; bytes &#124; None | Null-terminated IPC key string returned by axclrtIpcMemGetExportKey. Must not be None. |
 
-#### 2.117.3. Returns
+#### 2.123.3. Returns
 
 - `dev_ptr`: *int* — Receives the imported device memory handle in the caller's address space.
 - `ret`: *int* — The shared device memory was imported and its handle was returned. Failure.
 
-#### 2.117.4. Note
+#### 2.123.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.117.5. Example
+#### 2.123.5. Example
 
 ```python
 dev_ptr, ret = axcl.rt.ipc_mem_import_by_key(key)
@@ -5265,11 +5633,11 @@ dev_ptr, ret = axcl.rt.ipc_mem_import_by_key(key)
 
 <a id="axcl.rt.ipc_mem_close"></a>
 
-### 2.118. axcl.rt.ipc_mem_close
+### 2.124. axcl.rt.ipc_mem_close
 
 Close an inter-process shared memory key.
 
-#### 2.118.1. Function
+#### 2.124.1. Function
 
 **Python Call**
 
@@ -5283,21 +5651,21 @@ ret = axcl.rt.ipc_mem_close(key)
 axclError axclrtIpcMemClose(const char *key);
 ```
 
-#### 2.118.2. Parameters
+#### 2.124.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | key | str &#124; bytes &#124; None | Null-terminated IPC key string. Must not be None. |
 
-#### 2.118.3. Returns
+#### 2.124.3. Returns
 
 - `ret`: *int* — The IPC reference held by the calling process for `key` was released successfully. Failure.
 
-#### 2.118.4. Note
+#### 2.124.4. Note
 
 Return type: `int`.
 
-#### 2.118.5. Example
+#### 2.124.5. Example
 
 ```python
 ret = axcl.rt.ipc_mem_close(key)
@@ -5307,11 +5675,11 @@ ret = axcl.rt.ipc_mem_close(key)
 
 <a id="axcl.rt.create_stream"></a>
 
-### 2.119. axcl.rt.create_stream
+### 2.125. axcl.rt.create_stream
 
 Create a Stream.
 
-#### 2.119.1. Function
+#### 2.125.1. Function
 
 **Python Call**
 
@@ -5325,20 +5693,20 @@ stream, ret = axcl.rt.create_stream()
 axclError axclrtCreateStream(axclrtStream *stream);
 ```
 
-#### 2.119.2. Parameters
+#### 2.125.2. Parameters
 
 N/A
 
-#### 2.119.3. Returns
+#### 2.125.3. Returns
 
 - `stream`: *int* — Receives the created Stream handle on success.
 - `ret`: *int* — The Stream was created successfully. Failure.
 
-#### 2.119.4. Note
+#### 2.125.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.119.5. Example
+#### 2.125.5. Example
 
 ```python
 stream, ret = axcl.rt.create_stream()
@@ -5348,11 +5716,11 @@ stream, ret = axcl.rt.create_stream()
 
 <a id="axcl.rt.destroy_stream"></a>
 
-### 2.120. axcl.rt.destroy_stream
+### 2.126. axcl.rt.destroy_stream
 
 Destroy a Stream created by axclrtCreateStream.
 
-#### 2.120.1. Function
+#### 2.126.1. Function
 
 **Python Call**
 
@@ -5366,21 +5734,23 @@ ret = axcl.rt.destroy_stream(stream)
 axclError axclrtDestroyStream(axclrtStream stream);
 ```
 
-#### 2.120.2. Parameters
+#### 2.126.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | stream | int &#124; None | Stream handle returned by axclrtCreateStream. |
 
-#### 2.120.3. Returns
+#### 2.126.3. Returns
 
 - `ret`: *int* — The Stream was synchronized and destroyed successfully. Failure.
 
-#### 2.120.4. Note
+If the device reports a failure while destroying the Stream, return that error.
+
+#### 2.126.4. Note
 
 Return type: `int`.
 
-#### 2.120.5. Example
+#### 2.126.5. Example
 
 ```python
 ret = axcl.rt.destroy_stream(stream)
@@ -5390,11 +5760,11 @@ ret = axcl.rt.destroy_stream(stream)
 
 <a id="axcl.rt.destroy_stream_force"></a>
 
-### 2.121. axcl.rt.destroy_stream_force
+### 2.127. axcl.rt.destroy_stream_force
 
 Destroy a Stream immediately without waiting for submitted tasks to complete.
 
-#### 2.121.1. Function
+#### 2.127.1. Function
 
 **Python Call**
 
@@ -5408,21 +5778,23 @@ ret = axcl.rt.destroy_stream_force(stream)
 axclError axclrtDestroyStreamForce(axclrtStream stream);
 ```
 
-#### 2.121.2. Parameters
+#### 2.127.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | stream | int &#124; None | Stream handle returned by axclrtCreateStream. |
 
-#### 2.121.3. Returns
+#### 2.127.3. Returns
 
 - `ret`: *int* — The Stream was destroyed successfully. Failure.
 
-#### 2.121.4. Note
+If the device reports a failure while destroying the Stream, return that error.
+
+#### 2.127.4. Note
 
 Return type: `int`.
 
-#### 2.121.5. Example
+#### 2.127.5. Example
 
 ```python
 ret = axcl.rt.destroy_stream_force(stream)
@@ -5432,11 +5804,11 @@ ret = axcl.rt.destroy_stream_force(stream)
 
 <a id="axcl.rt.stream_query"></a>
 
-### 2.122. axcl.rt.stream_query
+### 2.128. axcl.rt.stream_query
 
 Query whether a specified Stream has unfinished tasks.
 
-#### 2.122.1. Function
+#### 2.128.1. Function
 
 **Python Call**
 
@@ -5450,22 +5822,22 @@ status, ret = axcl.rt.stream_query(stream)
 axclError axclrtStreamQuery(axclrtStream stream, axclrtStreamStatus *status);
 ```
 
-#### 2.122.2. Parameters
+#### 2.128.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | stream | int &#124; None | Stream handle returned by axclrtCreateStream. |
 
-#### 2.122.3. Returns
+#### 2.128.3. Returns
 
 - `status`: *int* — Receives the task completion status of the Stream on success.
 - `ret`: *int* — The task completion status of the Stream was returned successfully. Failure.
 
-#### 2.122.4. Note
+#### 2.128.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.122.5. Example
+#### 2.128.5. Example
 
 ```python
 status, ret = axcl.rt.stream_query(stream)
@@ -5475,11 +5847,11 @@ status, ret = axcl.rt.stream_query(stream)
 
 <a id="axcl.rt.synchronize_stream"></a>
 
-### 2.123. axcl.rt.synchronize_stream
+### 2.129. axcl.rt.synchronize_stream
 
 Block until all tasks submitted to a Stream before this call have completed.
 
-#### 2.123.1. Function
+#### 2.129.1. Function
 
 **Python Call**
 
@@ -5493,21 +5865,21 @@ ret = axcl.rt.synchronize_stream(stream)
 axclError axclrtSynchronizeStream(axclrtStream stream);
 ```
 
-#### 2.123.2. Parameters
+#### 2.129.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | stream | int &#124; None | Stream handle returned by axclrtCreateStream. |
 
-#### 2.123.3. Returns
+#### 2.129.3. Returns
 
 - `ret`: *int* — All previously submitted tasks in the Stream completed successfully. Failure.
 
-#### 2.123.4. Note
+#### 2.129.4. Note
 
 Return type: `int`.
 
-#### 2.123.5. Example
+#### 2.129.5. Example
 
 ```python
 ret = axcl.rt.synchronize_stream(stream)
@@ -5517,11 +5889,11 @@ ret = axcl.rt.synchronize_stream(stream)
 
 <a id="axcl.rt.synchronize_stream_with_timeout"></a>
 
-### 2.124. axcl.rt.synchronize_stream_with_timeout
+### 2.130. axcl.rt.synchronize_stream_with_timeout
 
 Block for up to the specified timeout until all tasks submitted to a Stream before this call have completed.
 
-#### 2.124.1. Function
+#### 2.130.1. Function
 
 **Python Call**
 
@@ -5535,22 +5907,22 @@ ret = axcl.rt.synchronize_stream_with_timeout(stream, timeout)
 axclError axclrtSynchronizeStreamWithTimeout(axclrtStream stream, int32_t timeout);
 ```
 
-#### 2.124.2. Parameters
+#### 2.130.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | stream | int &#124; None | Stream handle returned by axclrtCreateStream. |
 | timeout | int | Timeout in milliseconds. `-1` waits indefinitely. |
 
-#### 2.124.3. Returns
+#### 2.130.3. Returns
 
 - `ret`: *int* — All previously submitted tasks in the Stream completed successfully within the timeout. Failure.
 
-#### 2.124.4. Note
+#### 2.130.4. Note
 
 Return type: `int`.
 
-#### 2.124.5. Example
+#### 2.130.5. Example
 
 ```python
 ret = axcl.rt.synchronize_stream_with_timeout(stream, timeout)
@@ -5560,11 +5932,11 @@ ret = axcl.rt.synchronize_stream_with_timeout(stream, timeout)
 
 <a id="axcl.rt.exec_worker"></a>
 
-### 2.125. axcl.rt.exec_worker
+### 2.131. axcl.rt.exec_worker
 
 Start a userworker process on the Device associated with the current Context.
 
-#### 2.125.1. Function
+#### 2.131.1. Function
 
 **Python Call**
 
@@ -5578,23 +5950,23 @@ pid, ret = axcl.rt.exec_worker(path, argv)
 axclError axclrtExecWorker(const char *path, const int32_t *argc, const char *argv[], uint32_t *pid);
 ```
 
-#### 2.125.2. Parameters
+#### 2.131.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | path | str &#124; bytes &#124; None | Device path of the userworker executable. |
 | argv | list | Optional list of arguments. None or an empty list means zero arguments. Entries must not be None. They are passed to the userworker after its program name, so the userworker receives `path` as `argv[0]`. |
 
-#### 2.125.3. Returns
+#### 2.131.3. Returns
 
 - `pid`: *int* — Receives the Device process ID on success.
 - `ret`: *int* — The userworker was started and initialized successfully. Failure.
 
-#### 2.125.4. Note
+#### 2.131.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.125.5. Example
+#### 2.131.5. Example
 
 ```python
 pid, ret = axcl.rt.exec_worker(path, argv)
@@ -5604,11 +5976,11 @@ pid, ret = axcl.rt.exec_worker(path, argv)
 
 <a id="axcl.rt.kill_worker"></a>
 
-### 2.126. axcl.rt.kill_worker
+### 2.132. axcl.rt.kill_worker
 
 Terminate and reap a userworker process.
 
-#### 2.126.1. Function
+#### 2.132.1. Function
 
 **Python Call**
 
@@ -5622,21 +5994,21 @@ ret = axcl.rt.kill_worker(pid)
 axclError axclrtKillWorker(uint32_t pid);
 ```
 
-#### 2.126.2. Parameters
+#### 2.132.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
 | pid | int | Device process ID returned by axclrtExecWorker. |
 
-#### 2.126.3. Returns
+#### 2.132.3. Returns
 
 - `ret`: *int* — The process and its Host-side communication resources were released. Failure.
 
-#### 2.126.4. Note
+#### 2.132.4. Note
 
 Return type: `int`.
 
-#### 2.126.5. Example
+#### 2.132.5. Example
 
 ```python
 ret = axcl.rt.kill_worker(pid)
@@ -5646,11 +6018,11 @@ ret = axcl.rt.kill_worker(pid)
 
 <a id="axcl.rt.worker_send"></a>
 
-### 2.127. axcl.rt.worker_send
+### 2.133. axcl.rt.worker_send
 
 Send one complete message to a userworker process.
 
-#### 2.127.1. Function
+#### 2.133.1. Function
 
 **Python Call**
 
@@ -5664,7 +6036,7 @@ ret = axcl.rt.worker_send(pid, buf, size, timeout)
 axclError axclrtWorkerSend(uint32_t pid, const void *buf, uint32_t size, int32_t timeout);
 ```
 
-#### 2.127.2. Parameters
+#### 2.133.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -5673,15 +6045,15 @@ axclError axclrtWorkerSend(uint32_t pid, const void *buf, uint32_t size, int32_t
 | size | int | Message size in bytes. Must be greater than zero. |
 | timeout | int | Timeout in milliseconds. Use NO_TIMEOUT to wait indefinitely; other negative values are invalid. |
 
-#### 2.127.3. Returns
+#### 2.133.3. Returns
 
 - `ret`: *int* — The complete message was sent successfully. Failure.
 
-#### 2.127.4. Note
+#### 2.133.4. Note
 
 Return type: `int`.
 
-#### 2.127.5. Example
+#### 2.133.5. Example
 
 ```python
 ret = axcl.rt.worker_send(pid, buf, size, timeout)
@@ -5691,11 +6063,11 @@ ret = axcl.rt.worker_send(pid, buf, size, timeout)
 
 <a id="axcl.rt.worker_recv"></a>
 
-### 2.128. axcl.rt.worker_recv
+### 2.134. axcl.rt.worker_recv
 
 Receive one complete message from a userworker process.
 
-#### 2.128.1. Function
+#### 2.134.1. Function
 
 **Python Call**
 
@@ -5709,7 +6081,7 @@ recvlen, ret = axcl.rt.worker_recv(pid, buf, bufsize, timeout)
 axclError axclrtWorkerRecv(uint32_t pid, void *buf, uint32_t bufsize, uint32_t *recvlen, int32_t timeout);
 ```
 
-#### 2.128.2. Parameters
+#### 2.134.2. Parameters
 
 | Name | Type | Description |
 |---|---|---|
@@ -5718,16 +6090,16 @@ axclError axclrtWorkerRecv(uint32_t pid, void *buf, uint32_t bufsize, uint32_t *
 | bufsize | int | Capacity of `buf` in bytes. Must be greater than zero. |
 | timeout | int | Timeout in milliseconds. Use NO_TIMEOUT to wait indefinitely; zero returns immediately if no complete message is available. Other negative values are invalid. |
 
-#### 2.128.3. Returns
+#### 2.134.3. Returns
 
 - `recvlen`: *int* — Actual full message length; the message content is written to the caller-provided buf.
 - `ret`: *int* — The complete message was received successfully. Failure.
 
-#### 2.128.4. Note
+#### 2.134.4. Note
 
 Return type: `tuple[int, int]`.
 
-#### 2.128.5. Example
+#### 2.134.5. Example
 
 ```python
 recvlen, ret = axcl.rt.worker_recv(pid, buf, bufsize, timeout)

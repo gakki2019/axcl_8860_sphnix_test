@@ -13,6 +13,10 @@
 - [axclrtSynchronizeEvent](#axclrtSynchronizeEvent)：阻塞 Host 当前线程，直至事件触发。
 - [axclrtSynchronizeEventWithTimeout](#axclrtSynchronizeEventWithTimeout)：阻塞 Host 当前线程，直至事件触发或等待超时。
 
+- [axclrtIpcGetEventHandle](#axclrtIpcGetEventHandle)：导出同一 Device 上跨进程使用的 Event 凭证。
+
+- [axclrtIpcOpenEventHandle](#axclrtIpcOpenEventHandle)：在与导出端相同的 Device 上导入 IPC Event。
+
 <br>
 
 ## 2. API
@@ -73,7 +77,7 @@ AXCL_EXPORT axclError axclrtCreateEventWithFlags(axclrtEvent *event, uint32_t fl
 | 名称 | 方向 | 说明 |
 |---|---|---|
 | event | out | 成功时返回创建的事件句柄。不能为 NULL。 |
-| flags | in | 必须为 [AXCL_EVENT_DEFAULT](reference/macro.md#AXCL_EVENT_DEFAULT) 或 [AXCL_EVENT_DISABLE_TIMING](reference/macro.md#AXCL_EVENT_DISABLE_TIMING)。 |
+| flags | in | 必须为 [AXCL_EVENT_DEFAULT](reference/macro.md#AXCL_EVENT_DEFAULT) 、[AXCL_EVENT_DISABLE_TIMING](reference/macro.md#AXCL_EVENT_DISABLE_TIMING) 或 [AXCL_EVENT_IPC](reference/macro.md#AXCL_EVENT_IPC)。 |
 
 #### 2.2.3. 返回值
 
@@ -87,6 +91,8 @@ AXCL_EXPORT axclError axclrtCreateEventWithFlags(axclrtEvent *event, uint32_t fl
 - 调用线程必须已有当前 Context，且该 Context 所属设备必须处于活动状态。事件属于该设备。
 - 不再需要事件时，调用 [axclrtDestroyEvent](#axclrtDestroyEvent) 将其销毁，并在释放所属设备前完成销毁。
 - 一个进程在同一设备上最多同时持有 1024 个未销毁的事件，该设备所有 Context 合并计数。超出时本函数失败；销毁事件会立即释放名额。
+
+- `AXCL_EVENT_IPC` 支持同一 Device 上的跨进程共享，自动禁用计时。Record、Wait、Query、Sync 和 Destroy 保持普通 Event 的顺序及应答语义。每次导入都计入该进程的 Event 上限，且须单独销毁。
 
 #### 2.2.5. 参考
 
@@ -295,6 +301,8 @@ AXCL_EXPORT axclError axclrtStreamWaitEvent(axclrtStream stream, axclrtEvent eve
 - 支持多个 Stream 等待同一个事件，参阅 [事件语义](../arch/concept.md#EVENT)。
 - 与本接口不同，[axclrtSynchronizeEvent](#axclrtSynchronizeEvent) 会阻塞 Host 当前线程，直至事件触发。
 
+- IPC Event 的快照在 Device 处理请求时获取，不在 Host API 入口获取。跨进程并发 Record 和 Wait 没有固定先后顺序，除非应用自行约定；捕获后，后续重录不会改变这次等待的目标。
+
 #### 2.7.5. 参考
 
 - [axclrtStreamWaitEventWithTimeout](#axclrtStreamWaitEventWithTimeout)
@@ -371,6 +379,8 @@ AXCL_EXPORT axclError axclrtSynchronizeEvent(axclrtEvent event);
 - 允许多个 Host 线程同时同步同一事件。
 - 与本接口不同，[axclrtStreamWaitEvent](#axclrtStreamWaitEvent) 不会阻塞 Host 线程，而是在指定 Stream 中插入等待点。
 
+- IPC Event 的快照及并发 Record 顺序遵循 [axclrtStreamWaitEvent](#axclrtStreamWaitEvent)。
+
 #### 2.9.5. 参考
 
 - [axclrtStreamWaitEvent](#axclrtStreamWaitEvent)
@@ -411,7 +421,67 @@ AXCL_EXPORT axclError axclrtSynchronizeEventWithTimeout(axclrtEvent event, int32
 - 允许多个 Host 线程同时同步同一事件。
 - 与本接口不同，[axclrtStreamWaitEvent](#axclrtStreamWaitEvent) 不会阻塞 Host 线程，而是在指定 Stream 中插入等待点。
 
+- IPC Event 的快照及并发 Record 顺序遵循 [axclrtStreamWaitEvent](#axclrtStreamWaitEvent)。
+
 #### 2.10.5. 参考
 
 - [axclrtSynchronizeEvent](#axclrtSynchronizeEvent)
 - [axclrtStreamWaitEventWithTimeout](#axclrtStreamWaitEventWithTimeout)
+
+<br>
+
+<a id="axclrtIpcGetEventHandle"></a>
+
+### 2.11. axclrtIpcGetEventHandle
+
+导出同一 Device 上跨进程使用的 Event 凭证。
+
+#### 2.11.1. 函数
+
+```c
+AXCL_EXPORT axclError axclrtIpcGetEventHandle(axclrtEvent event, axclrtIpcEventHandle *handle);
+```
+
+#### 2.11.2. 参数
+
+| 名称 | 方向 | 说明 |
+|---|---|---|
+| event | in | 使用 AXCL_EVENT_IPC 创建，或使用 axclrtIpcOpenEventHandle 导入的 Event。 |
+| handle | out | 接收不透明凭证，不能为 NULL。 |
+
+#### 2.11.3. 返回值
+
+- `AXCL_SUCC`：成功；其他值表示失败。
+
+#### 2.11.4. 说明
+
+使用 `AXCL_EVENT_IPC` 创建 Event，初始化时导出一次完整 64 字节凭证并通过应用管理的文件或 socket 原样传递给对端；在对端完成导入前应保持 Event 存活。与普通 Event 一样，Record 发送请求后即返回，通知对端等待前应通过一次同步接口（例如 `axclrtEventQuery` 或不再复用时的 `axclrtDestroyEvent`）确认 Worker 已处理前面的 Record（无需等待设备任务完成）。
+
+<br>
+
+<a id="axclrtIpcOpenEventHandle"></a>
+
+### 2.12. axclrtIpcOpenEventHandle
+
+在与导出端相同的 Device 上导入 IPC Event。
+
+#### 2.12.1. 函数
+
+```c
+AXCL_EXPORT axclError axclrtIpcOpenEventHandle(axclrtIpcEventHandle handle, axclrtEvent *event);
+```
+
+#### 2.12.2. 参数
+
+| 名称 | 方向 | 说明 |
+|---|---|---|
+| handle | in | 从导出端接收的完整 64 字节凭证，按值传入；该接口不存在 NULL handle 形式。 |
+| event | out | 接收导入进程的本地 Event，不能为 NULL。 |
+
+#### 2.12.3. 返回值
+
+- `AXCL_SUCC`：成功；其他值表示失败。
+
+#### 2.12.4. 说明
+
+各进程分别初始化 AXCL 并选择同一 Device。初始化阶段各 Open 一次；收到生产端发布通知后，在消费者任务之前提交 StreamWaitEvent，之后同步 Stream，使用结束时销毁本地 Event。导入方也可以对导入的 Event 执行 Record（确认发布后通知创建方），创建方直接使用原有 Event 句柄等待，无需重新 Get/Open；已提交的等待仍绑定旧记录。销毁任意一端的本地 Event 均不影响对端已有引用或已接受的等待。最后一个 Event 引用关闭后，Open 会失败；应保留一个 Event 引用，直到所有预期消费者完成导入。关闭 Event 不取消已入队记录。

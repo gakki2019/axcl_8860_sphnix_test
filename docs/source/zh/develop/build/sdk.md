@@ -5,7 +5,7 @@
 1. 使用 `tar -xzvf` 解压 SDK 包。
 
 ```bash
-root:~/sdk$ tar -xzvf ./AXHELIX_SDK_Vxxx.tar.gz
+$ tar -xzvf ./AXHELIX_SDK_Vxxx.tar.gz
 AXHELIX_SDK_Vxxx/
 AXHELIX_SDK_Vxxx/sdk_unpack.sh
 AXHELIX_SDK_Vxxx/sdk_clean.sh
@@ -25,11 +25,11 @@ AXHELIX_SDK_Vxxx/package/tools.tar.gz
 2. 在解压目录中执行 `./sdk_unpack.sh`，释放全部 SDK 源码。
 
 ```{note}
-`./sdk_unpack.sh` 会下载 kernel、U-Boot、OP-TEE、ATF 等开源组件的源码包，并打上 SDK 补丁，因此需要确保机器能够连接互联网。无法连接互联网时，请提前下载这些源码包，并通过 `-k`（kernel）、`-u`（U-Boot）、`-o`（OP-TEE）、`-a`（ATF）传入其绝对路径。文件名必须与脚本预期一致，可执行 `./sdk_unpack.sh -h` 查看。
+`./sdk_unpack.sh` 会下载 kernel、U-Boot、OP-TEE 和 ATF 开源组件的源码包，并打上 SDK 补丁，因此需要确保机器能够连接互联网。无法连接互联网时，请提前下载这些源码包，并通过 `-k`（kernel）、`-u`（U-Boot）、`-o`（OP-TEE）、`-a`（ATF）传入其绝对路径。文件名必须与脚本预期一致，可执行 `./sdk_unpack.sh -h` 查看。
 ```
 
 ```bash
-root:~/sdk/AXHELIX_SDK_Vxxx$ ./sdk_unpack.sh
+$ ./sdk_unpack.sh
 ++ pwd
 + LOCAL_PATH=/xxx/AXHELIX_SDK_Vxxx
 + UBOOT_PACKAGE=u-boot-2026.01.tar.bz2
@@ -41,7 +41,7 @@ root:~/sdk/AXHELIX_SDK_Vxxx$ ./sdk_unpack.sh
 
 `./sdk_unpack.sh` 执行完成后，SDK 目录如下所示：
 
-```bash
+```text
 AXHELIX_SDK_Vxxx/
 ├── app/
 ├── axcl/
@@ -60,7 +60,7 @@ AXHELIX_SDK_Vxxx/
 
 ## 3. axcl 目录
 
-```bash
+```text
 axcl/
 ├── 3rdparty/
 ├── build/

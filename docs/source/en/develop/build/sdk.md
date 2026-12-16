@@ -5,7 +5,7 @@
 1. Extract the SDK package with `tar -xzvf`.
 
 ```bash
-root:~/sdk$ tar -xzvf ./AXHELIX_SDK_Vxxx.tar.gz
+$ tar -xzvf ./AXHELIX_SDK_Vxxx.tar.gz
 AXHELIX_SDK_Vxxx/
 AXHELIX_SDK_Vxxx/sdk_unpack.sh
 AXHELIX_SDK_Vxxx/sdk_clean.sh
@@ -29,7 +29,7 @@ AXHELIX_SDK_Vxxx/package/tools.tar.gz
 ```
 
 ```bash
-root:~/sdk/AXHELIX_SDK_Vxxx$ ./sdk_unpack.sh
+$ ./sdk_unpack.sh
 ++ pwd
 + LOCAL_PATH=/xxx/AXHELIX_SDK_Vxxx
 + UBOOT_PACKAGE=u-boot-2026.01.tar.bz2
@@ -41,7 +41,7 @@ root:~/sdk/AXHELIX_SDK_Vxxx$ ./sdk_unpack.sh
 
 SDK directory after `./sdk_unpack.sh` completes:
 
-```bash
+```text
 AXHELIX_SDK_Vxxx/
 ├── app/
 ├── axcl/
@@ -60,7 +60,7 @@ AXHELIX_SDK_Vxxx/
 
 ## 3. axcl Directory
 
-```bash
+```text
 axcl/
 ├── 3rdparty/
 ├── build/
@@ -78,7 +78,7 @@ axcl/
 | --- | --- |
 | 3rdparty | Third-party components |
 | build | Host-side build entry (`build/Makefile`) and CMake configuration |
-| component | Components shared by Host and device |
+| component | Components shared by Host and Device |
 | device | Device-side source code |
 | drv | Kernel driver source code and build entry (`drv/build/Makefile`) |
 | docs | Documentation source |

@@ -42,6 +42,7 @@ AXCL_EXPORT bool axclInitializeMinidump(const axclMinidumpConfig *config);
 - 如果 minidump 已启用，本函数直接返回 `true`，不会修改当前 Dump 目录。
 - 如需使用不同配置重新初始化，必须先调用 [axclUninitializeMinidump](#axclUninitializeMinidump)。
 - Dump 文件名包含进程名、进程 ID、线程 ID 和 UTC 时间戳。
+- 不支持 `loongarch64` 主控：由于上游 Breakpad 缺乏 LoongArch64 CPU 上下文支持，`loongarch64` 平台不构建 `libaxcl_minidump.so` 与 CMake 目标 `axcl::minidump`，集成时应通过 `if(TARGET axcl::minidump)` 进行条件判断。
 
 #### 2.1.5. 返回值
 

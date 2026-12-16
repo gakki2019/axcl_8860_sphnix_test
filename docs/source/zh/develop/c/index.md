@@ -2,8 +2,11 @@
 
 ## 1. API 页面
 
+- [AXCCL 接口](axccl_api.md)
+- [AXSHMEM 对称共享内存接口](axshmem_api.md)
 - [上下文接口](context_api.md)
 - [控制接口](control_api.md)
+- [CPU Kernel 接口](cpu_kernel_api.md)
 - [设备接口](device_api.md)
 - [引擎接口](engine_api.md)
 - [事件接口](event_api.md)

@@ -31,11 +31,11 @@ Device 是 AXCL runtime 管理的 AXERA AI 计算设备。Host 进程可以看�
 
 进程内首次通过 [axclrtSetDevice](../c/device_api.md#axclrtSetDevice) 或 [axclrtCreateContext](../c/context_api.md#axclrtCreateContext) 激活某个 Device 时，进程会连接到该 Device，并创建其默认执行资源：
 
-1. Device 侧 daemon 守护进程拉起一个为该 Host 进程服务的 worker 工作进程；
-2. runtime 打开 Host 进程与该 worker 之间的通信通道；
+1. Device 侧守护进程启动一个为该 Host 进程服务的 Worker 进程；
+2. runtime 打开 Host 进程与该 Worker 之间的通信通道；
 3. runtime 创建 **默认 Context**；
 4. runtime 在默认 Context 下创建 **默认 Stream**；
-5. runtime 开始监控该 Device。如果 Device 或其 worker 变为不可用，runtime 会将该 Device 标记为离线，使未完成的任务失败，并通知通过 [axclrtRegDeviceStateCallback](../c/device_api.md#axclrtRegDeviceStateCallback) 注册的回调。
+5. runtime 开始监控该 Device。如果 Device 或其 Worker 变为不可用，runtime 会将该 Device 标记为离线，使未完成的任务失败，并通知通过 [axclrtRegDeviceStateCallback](../c/device_api.md#axclrtRegDeviceStateCallback) 注册的回调。
 
 ```c
 axclInit(NULL);
@@ -54,10 +54,10 @@ axclrtSetDevice(1);
 
 ...
 
-/* 去激活设备 0 */
+/* 释放逻辑 Device 0 */
 axclrtResetDevice(0);
 
-/* 去激活设备 1 */
+/* 释放逻辑 Device 1 */
 axclrtResetDevice(1);
 
 axclFinalize();
@@ -112,7 +112,7 @@ Device 与其下对象存在生命周期依赖：
 
 - 显式 Stream 依赖所属 Context；
 - 显式 Context 依赖所属 Device；
-- 默认 Context 和默认 Stream 在 Device 首次激活时自动创建，在 Device 最终去激活时释放；
+- 默认 Context 和默认 Stream 在 Device 首次激活时自动创建，在 Device 最终释放时释放；
 - 最终释放 Device 前，需先释放显式创建的 Context 和 Stream，否则释放会失败。
 
 ```{important}
@@ -122,7 +122,7 @@ Device 与其下对象存在生命周期依赖：
 
 ### 2.3. 设备同步
 
-- [axclrtSynchronizeDevice](../c/device_api.md#axclrtSynchronizeDevice) 等待调用线程当前 Context 所属的 Device。它会同步本进程中该 Device 所有 Context 下的所有 Stream（包括其他线程使用的 Stream），并在第一个报告错误的 Stream 处停止。
+- [axclrtSynchronizeDevice](../c/device_api.md#axclrtSynchronizeDevice) 等待调用线程当前 Context 所属 Device 上的全部任务完成。它会同步本进程中该 Device 所有 Context 下的所有 Stream（包括其他线程使用的 Stream），并在第一个报告错误的 Stream 处停止。
 - [axclrtSynchronizeDeviceWithTimeout](../c/device_api.md#axclrtSynchronizeDeviceWithTimeout) 增加了以毫秒为单位的超时时间；取负值（如 `-1`）表示无限等待。超时时间按每个 Stream 分别计算，因此总等待时间可能更长。超时不会取消已提交的工作。
 
 <a id="CONTEXT"></a>
@@ -187,7 +187,7 @@ int main(void) {
     start_worker_thread(worker_thread);
     join_worker_thread();
 
-    /* 工作线程释放显式 Context 后，主线程再去激活 Device 0 */
+    /* 工作线程释放显式 Context 后，主线程再释放 Device 0 */
     axclrtResetDevice(0);
 
     axclFinalize();
@@ -251,7 +251,7 @@ Stream 的关键语义是：
 
 - 同一 Stream 内的 Task 按提交顺序（FIFO）执行；
 - 不同 Stream 拥有各自独立的任务队列，默认不保证不同 Stream 中任务的执行先后顺序；
-- 如果需要在不同 Stream 之间建立依赖，应使用 Event 在这些 Stream 中插入 record 点和 wait 点；
+- 如果需要在不同 Stream 之间建立依赖，应使用 Event 在这些 Stream 中插入记录点和等待点；
 - Stream 是 Context 下的逻辑队列，用于定义任务顺序和同步边界，不对应物理数据通道；
 - 异步 API 成功返回表示任务已提交到 Stream，并不表示 Device 已经接受或执行完成该任务；需要通过 Stream、Event 或 Device 同步接口确认任务完成；
 - 异步任务的错误（包括 Stream 任务队列已满而被 Device 拒绝的任务）不由提交调用返回，而由该 Stream 的下一次同步返回（例如 [axclrtSynchronizeStream](../c/stream_api.md#axclrtSynchronizeStream)、[axclrtSynchronizeDevice](../c/device_api.md#axclrtSynchronizeDevice) 或 [axclrtDestroyStream](../c/stream_api.md#axclrtDestroyStream)）。发生错误后，该 Stream 中尚未开始的任务都会被跳过，直到该错误被返回；Event 的记录点和等待点仍会执行。提交时即可检测到的错误（例如 [axclrtStreamWaitEvent](../c/event_api.md#axclrtStreamWaitEvent) 失败）由提交调用直接返回。
@@ -293,6 +293,7 @@ axclFinalize();
 - [axclrtSynchronizeStreamWithTimeout](../c/stream_api.md#axclrtSynchronizeStreamWithTimeout) 增加了以毫秒为单位的超时时间；取负值（如 `-1`）表示无限等待。超时不会取消已提交的任务。
 
 [axclrtStreamQuery](../c/stream_api.md#axclrtStreamQuery) 以非阻塞方式返回该 Stream 任务状态的快照：
+
 - `AXCL_STREAM_STATUS_COMPLETE` 表示查询时刻已提交到该 Stream 的任务全部完成；
 - `AXCL_STREAM_STATUS_NOT_READY` 表示查询时刻至少还有一个任务未完成。
 
@@ -307,7 +308,7 @@ Task 是一次 API 调用提交到 Stream 的一个工作单元，比如：
 - Engine 推理请求；
 - NATIVE SDK 调用，如媒体处理、图像处理、DMA 等。这类调用在调用线程当前 Context 的默认 Stream 上执行；
 - 内存操作，如 `memcpy`、`memset`、`memcmp`；
-- Event record 点或 wait 点。
+- Event 记录点或等待点。
 
 Task 是隐式创建的，没有 Task 句柄。runtime 跟踪每个 Task 从提交到完成的过程。
 
@@ -324,14 +325,14 @@ Event 是 Device 级同步对象，用于标记某个 Stream 上的执行点，�
 
 Event 隶属于所属 Device，不隶属于 Context 或 Stream。一个任务可以等待一个 Event，多个任务也可以等待同一个 Event。
 
-一个任务等待一个事件的关系如下：
+一个任务等待一个 Event 的关系如下：
 
 ```{image} ../../asserts/event_one_wait.svg
 :alt: 一个任务等待一个 Event 的同步关系示意图
 :align: center
 ```
 
-多个任务等待同一个事件的关系如下：
+多个任务等待同一个 Event 的关系如下：
 
 ```{image} ../../asserts/event_multi_wait.svg
 :alt: 多个任务等待同一个 Event 的同步关系示意图
@@ -342,25 +343,24 @@ Event 隶属于所属 Device，不隶属于 Context 或 Stream。一个任务可
 
 | 操作 | 说明 |
 |---|---|
-| [axclrtCreateEvent](../c/event_api.md#axclrtCreateEvent) | 在调用线程当前 Context 所属的 Device 上创建启用 timing 的 Event。[axclrtCreateEventWithFlags](../c/event_api.md#axclrtCreateEventWithFlags) 可选择 timing flag |
-| [axclrtDestroyEvent](../c/event_api.md#axclrtDestroyEvent) | 销毁 Event。该接口不等待：已提交的 record 点和 wait 点照常完成 |
+| [axclrtCreateEvent](../c/event_api.md#axclrtCreateEvent) | 在调用线程当前 Context 所属的 Device 上创建启用计时功能的 Event。[axclrtCreateEventWithFlags](../c/event_api.md#axclrtCreateEventWithFlags) 支持通过标志位配置默认计时（[AXCL_EVENT_DEFAULT](../c/reference/macro.md#AXCL_EVENT_DEFAULT)）、禁用计时（[AXCL_EVENT_DISABLE_TIMING](../c/reference/macro.md#AXCL_EVENT_DISABLE_TIMING)）或跨进程共享（[AXCL_EVENT_IPC](../c/reference/macro.md#AXCL_EVENT_IPC)） |
+| [axclrtDestroyEvent](../c/event_api.md#axclrtDestroyEvent) | 销毁 Event。该接口不等待：已提交的记录点和等待点照常完成 |
 
 ```{important}
-- Event 属于创建它的 Device，只能在该 Device 上使用。在其他 Device 的 Stream 上 record 或等待该 Event 会失败。
+- Event 属于创建它的 Device，只能在该 Device 上使用。在其他 Device 的 Stream 上记录或等待该 Event 会失败。
 - 一个进程在每个 Device 上最多持有 1024 个未销毁的 Event，按该 Device 的所有 Context 合计。
 - 需在所属 Device 最终释放前销毁 Event。Device 释放后，其所有 Event 句柄均失效。
 ```
 
 ### 6.2. Record、Wait 和 Synchronize
 
-Event 同步使用 record、wait 和 synchronize 三种操作。每个 record 点都会成为 Event 的最近一次记录；wait 和 synchronize 总是针对调用时 Event 的最近一次记录：
+Event 同步使用 record（记录）、wait（等待）和 synchronize（同步）三种操作。每个记录点都会成为 Event 的最近一次记录；等待和同步总是针对调用时 Event 的最近一次记录：
 
 | 操作 | 语义 | Host 是否等待 Event 完成 |
 |---|---|---|
-| [axclrtRecordEvent](../c/event_api.md#axclrtRecordEvent) | 在指定 Stream 中插入 record 点。它涵盖在其之前提交到该 Stream 的任务，该 Stream 执行到该点时 Event 变为 signaled。再次 record 会替换最近一次记录 | 否，成功返回表示 record 点已提交 |
-| [axclrtStreamWaitEvent](../c/event_api.md#axclrtStreamWaitEvent) | 在指定 Stream 中插入 wait 点。该 Stream 执行到该点时，会等待提交时 Event 的最近一次记录变为 signaled，之后再继续执行后续任务。如果 Event 从未被记录、其最近一次记录已经完成，或该记录位于同一 Stream，则不插入 wait 点 | 否，成功返回表示 wait 点已提交 |
-| [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) | Host 调用线程等待 Event 的最近一次记录变为 signaled。如果 Event 从未被记录，则立即返回 | 是 |
-
+| [axclrtRecordEvent](../c/event_api.md#axclrtRecordEvent) | 在指定 Stream 中插入记录点。它涵盖在其之前提交到该 Stream 的任务，该 Stream 执行到该点时 Event 进入已触发（signaled）状态。再次记录会替换最近一次记录 | 否，成功返回表示记录点已提交 |
+| [axclrtStreamWaitEvent](../c/event_api.md#axclrtStreamWaitEvent) | 在指定 Stream 中插入等待点。该 Stream 执行到该点时，会等待提交时 Event 的最近一次记录进入 signaled 状态，之后再继续执行后续任务。如果 Event 从未被记录或其最近一次记录已经完成，则不插入等待点；如果最近一次记录尚未完成，即使该记录位于同一 Stream，也会插入等待点 | 否，成功返回表示等待点已提交 |
+| [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) | Host 调用线程等待 Event 的最近一次记录进入 signaled 状态。如果 Event 从未被记录，则立即返回 | 是 |
 
 下面的示例演示了 `stream2` 等待 `stream1` 的模型推理完成后再进行内存搬运的同步执行控制：
 
@@ -376,7 +376,7 @@ axclrtSetDevice(0);
 axclrtCreateStream(&stream1);
 axclrtCreateStream(&stream2);
 
-/* 创建事件 */
+/* 创建 Event */
 axclrtCreateEvent(&event);
 
 axclrtEngineExecuteAsync(..., stream1);
@@ -405,11 +405,11 @@ axclFinalize();
 
 Event 可用于测量两个执行点之间的时间差：
 
-- 使用 [axclrtCreateEvent](../c/event_api.md#axclrtCreateEvent) 或 [axclrtCreateEventWithFlags](../c/event_api.md#axclrtCreateEventWithFlags) 配合 [AXCL_EVENT_DEFAULT](../c/reference/macro.md#AXCL_EVENT_DEFAULT) 创建的 Event 默认支持 timing；
-- 使用 [AXCL_EVENT_DISABLE_TIMING](../c/reference/macro.md#AXCL_EVENT_DISABLE_TIMING) 创建的 Event 不采集时间戳，不能用于 [axclrtEventElapsedTime](../c/event_api.md#axclrtEventElapsedTime)；
-- [axclrtEventElapsedTime](../c/event_api.md#axclrtEventElapsedTime) 要求两个 Event 都启用 timing 并属于同一 Device，且各自最近一次记录都已完成；两次记录可以位于该 Device 的不同 Stream；
+- 使用 [axclrtCreateEvent](../c/event_api.md#axclrtCreateEvent) 或 [axclrtCreateEventWithFlags](../c/event_api.md#axclrtCreateEventWithFlags) 配合 [AXCL_EVENT_DEFAULT](../c/reference/macro.md#AXCL_EVENT_DEFAULT) 创建的 Event 默认启用计时；
+- 使用 [AXCL_EVENT_DISABLE_TIMING](../c/reference/macro.md#AXCL_EVENT_DISABLE_TIMING) 或 [AXCL_EVENT_IPC](../c/reference/macro.md#AXCL_EVENT_IPC) 创建的 Event 不采集时间戳，不能用于 [axclrtEventElapsedTime](../c/event_api.md#axclrtEventElapsedTime)；
+- [axclrtEventElapsedTime](../c/event_api.md#axclrtEventElapsedTime) 要求两个 Event 都启用计时并属于同一 Device，且各自最近一次记录都已完成；两次记录可以位于该 Device 的不同 Stream；
 - [axclrtEventElapsedTime](../c/event_api.md#axclrtEventElapsedTime) 不等待。任一 Event 的最近一次记录尚未完成时，调用失败，需先同步这些 Event（如下例所示）。任一 Event 从未被记录时，调用同样失败；
-- 时间戳在 Stream 执行 record 点时于 Device 侧采集，不是 Host 调用 [axclrtRecordEvent](../c/event_api.md#axclrtRecordEvent) 的时刻。结果为结束时间戳减去起始时间戳，单位为毫秒。
+- 时间戳在 Stream 执行记录点时于 Device 侧采集，不是 Host 调用 [axclrtRecordEvent](../c/event_api.md#axclrtRecordEvent) 的时刻。结果为结束时间戳减去起始时间戳，单位为毫秒。
 
 ```c
 axclrtEvent start;
@@ -434,8 +434,9 @@ axclrtDestroyEvent(start);
 
 - Event 是 Device 级对象，不属于 Context 或 Stream；
 - 同一 Device 内，不同 Context 的 Stream 可以通过 Event 建立同步关系；
+- 使用 [AXCL_EVENT_IPC](../c/reference/macro.md#AXCL_EVENT_IPC) 创建的 Event 可通过 [axclrtIpcGetEventHandle](../c/event_api.md#axclrtIpcGetEventHandle) 和 [axclrtIpcOpenEventHandle](../c/event_api.md#axclrtIpcOpenEventHandle) 在同一 Device 上的不同 Host 进程之间共享；每次导入均计入导入进程的 Event 数量上限，并需独立调用 [axclrtDestroyEvent](../c/event_api.md#axclrtDestroyEvent) 销毁；
 - 不同 Device 之间不能通过 Event 建立同步关系；
-- Event record 点和 wait 点都是 Stream FIFO 中的异步任务，API 成功返回不表示 Event 已经变为 signaled；
-- [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) 会阻塞 Host 调用线程，直到 Event 变为 signaled；[axclrtEventQuery](../c/event_api.md#axclrtEventQuery) 以非阻塞方式查询其状态；
-- 如果 Device 拒绝某个 record 点（例如 Stream 任务队列已满），该次记录仍会结束并释放其等待方。错误由执行 record 的 Stream 的下一次同步报告，而不是由等待方 Stream 报告；
+- Event 记录点和等待点都是 Stream FIFO 中的异步任务，API 成功返回不表示 Event 已经进入 signaled 状态；
+- [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) 会阻塞 Host 调用线程，直到 Event 进入 signaled 状态；[axclrtEventQuery](../c/event_api.md#axclrtEventQuery) 以非阻塞方式查询其状态；
+- 如果 Device 拒绝某个记录点（例如 Stream 任务队列已满），该次记录仍会结束并释放其等待方。错误由执行记录的 Stream 的下一次同步报告，而不是由等待方 Stream 报告；
 - Event 的状态保存在 Device 侧，Host 侧句柄仅用于标识该 Event。
