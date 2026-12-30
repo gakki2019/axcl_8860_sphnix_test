@@ -103,7 +103,7 @@ In addition to inference and media processing, AXCL provides extensions for mult
 
 ### 3.7. Device Status and Auxiliary Tools
 
-AXCL provides the `axcl-smi` command-line tool for viewing device and process status. It shows driver and firmware versions, the device list, temperature, CPU/NPU utilization, memory usage, CMM usage, and the processes using each device, so you can quickly check whether the runtime environment works. It can also inspect card topology, check and update the onboard SPL firmware of PCIe accelerator cards online, transfer files between the Host and a Device, run a shell command on a Device, and collect device logs.
+AXCL provides the `axcl-smi` command-line tool for viewing device and process status. It shows driver and firmware versions, the device list, temperature, CPU/NPU utilization, memory usage, CMM usage, and the processes using each device, so you can quickly check whether the runtime environment works. It can also inspect card topology, check and update the onboard SPL firmware of PCIe accelerator cards or single independent devices online, reboot a card or a single independent device, transfer files between the Host and a Device, run a shell command on a Device, and collect device logs.
 
 AXCL also provides minidump support, logging, sample programs, and test programs for development, debugging, and issue diagnosis.
 

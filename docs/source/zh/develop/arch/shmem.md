@@ -2,9 +2,9 @@
 
 AXSHMEM 是同一可达 C2C 域内的对称共享内存通信库。无后缀的单边远程内存访问（RMA）与同步接口（`axShmemPut`、`axShmemGet`、`axShmemQuiet`、`axShmemBarrierAll` 及同类接口）在初始化 Context 的默认 Stream 上执行，并在 Host 侧阻塞等待 Device Worker 报告执行完成；带 `OnStream` 后缀的变体向调用方指定的 Stream 异步提交任务，由设备侧 NeuLink DMA 传输数据。
 
-本文介绍 AXSHMEM 的核心对象、建链与执行模型、对称堆与硬件信号语义以及 NVSHMEM Host-Stream 源码迁移样例。单个接口的参数、返回值和示例见 [AXSHMEM API](../c/axshmem_api.md)。
+本文介绍 AXSHMEM 的核心对象、建链与执行模型、对称堆与硬件信号语义以及部署约束。单个接口的参数、返回值和示例见 [AXSHMEM API](../c/axshmem_api.md)。
 
-阅读本文前，建议先阅读 [系统架构](system.md)、[核心概念](concept.md)、[内存管理](memory.md) 和 [编程模型](programming.md)，了解 Host-Device 架构、Device / Context / Stream 对象关系、`devPtr` 内存句柄以及异步提交与同步语义。
+阅读本文前，建议先阅读 [系统架构](system.md)、[核心概念](concept.md)、[内存管理](memory.md) 和 [编程模型](programming.md)，了解 Host-Device 架构、Device / Context / Stream 对象关系、设备内存地址（`devPtr`）以及异步提交与同步语义。
 
 ## 1. 基本对象
 
@@ -58,7 +58,7 @@ AXSHMEM 采用 **对称堆与单边 RMA** 执行模型，控制面与数据面�
 
 | 阶段 | 时机 | 作用 |
 |---|---|---|
-| 集体建域（Collective Init） | [axShmemInitWithAttr](../c/axshmem_api.md#axShmemInitWithAttr) | 跨 PE 校验属性、分配各 PE 对称 DDR 堆与可选 NeuLink 硬件信号堆、注册 Host 侧 `devPtr` 内存句柄、建链并复核全部 C2C 对端窗口后使 PE 就绪 |
+| 集体建域（Collective Init） | [axShmemInitWithAttr](../c/axshmem_api.md#axShmemInitWithAttr) | 跨 PE 校验属性、分配各 PE 对称 DDR 堆与可选 NeuLink 硬件信号堆、注册 Host 侧设备内存地址（`devPtr`）、建链并复核全部 C2C 对端窗口后使 PE 就绪 |
 | Host 阻塞 RMA 与同步 | 无后缀接口：`axShmemPut`、`Get`、`PutSignal`、`Put2D`、`Get2D`、`PutBatch`、`SignalUpdate`、`SignalWait`、`SignalWaitTimeout`、`SignalWaitBatch`、`Fence`、`Quiet`、`BarrierAll` | 在初始化 Context 默认 Stream 上执行并阻塞 Host 等待 Device Worker 返回执行结果。成功返回时 Put 源缓冲区可复用、Get 目的缓冲区已就绪；执行错误直接通过返回值报告 |
 | Stream 异步 RMA 与同步 | `*OnStream` 变体，末尾传入 `axclrtStream`（传 `NULL` 选用初始化 Context 默认 Stream） | Host 发送异步请求后返回。显式 Stream 必须属于初始化 Context；该 Stream 的 Worker 入队错误、Runtime 执行错误及因前序错误导致的跳过均由源 Stream `axclrtSynchronizeStream` 归属并报告 |
 | 集体退出 / 中止 | [axShmemFinalize](../c/axshmem_api.md#axShmemFinalize) 或 [axShmemAbort](../c/axshmem_api.md#axShmemAbort) | Finalize 集体排空在途任务、解除对端映射、清理剩余分配并销毁堆后释放本 PE；Abort 非集体关闭提交入口、请求取消本地等待并隔离域 |
@@ -88,8 +88,8 @@ C2C 窗口由底层驱动管理，运行期间的映射稳定性取决于底层�
   - 所有对称内存集体操作仅依赖 PE 级排空与 Host 共识，即使启用 `AX_SHMEM_INIT_FLAG_DISABLE_SIGNALHEAP` 禁用硬件信号堆也可正常使用。
   - 零大小分配（不含乘法溢出）在输出参数有效时本地成功并写入 `NULL`，不执行集体通信；`axShmemFree(NULL)` 也在本地直接成功，不执行集体通信。`axShmemCalloc` 乘法溢出返回 `AXCL_ERR_SHMEM_OUT_OF_BOUNDS`。
   - 可确认的局部失败（如单边 OOM 或 `Calloc` 清零明确失败）会在全员干净回滚，域保持可用；参数或调用顺序不一致返回 `AXCL_ERR_SHMEM_SYMMETRY_MISMATCH`；所有权无法确认的故障会隔离域。
-- **对齐保证**：非零 `axShmemMalloc` 和 `axShmemCalloc` 成功时，内存句柄（`devPtr`）与设备物理地址均按 128 字节对齐。若请求更大对齐值 `A`，所有 PE 的对称堆句柄基址和物理堆基址对 `A` 取模须得到同一余数，才能用相同偏移同时对齐两种地址。此前的普通 Runtime 分配也会影响句柄基址。只要一个 PE 的余数不兼容，所有 PE 都返回 `AXCL_ERR_SHMEM_UNSUPPORT`、输出 NULL，本次请求不占用对称堆空间。业务允许 128 字节对齐时，可在各 PE 一致地改用 `axShmemMalloc`。
-- **对称 `devPtr` 与远端寻址**：返回的 `symPtr` 是标准 AXCL 不透明 Device 内存句柄（`devPtr`），Host 不得解引用，可直接用于 AXSHMEM RMA、`axclrtMemcpy` 和 `axclrtEngine*`，并支持块内字节偏移运算，但必须通过 [axShmemFree](../c/axshmem_api.md#axShmemFree) 释放（不可调用 `axclrtFree`）。单边 Put/Get 中，远端参数（`remoteDst` / `remoteSrc`）传入本 PE 的对称 `devPtr`，运行时按对称堆偏移定位到目标 `pe`；本地参数（`localSrc` / `localDst`）可为对称 `devPtr` 或普通 [axclrtMalloc](../c/memory_api.md#axclrtMalloc) / [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) 缓冲区。
+- **对齐保证**：非零 `axShmemMalloc` 和 `axShmemCalloc` 成功时，设备内存地址（`devPtr`）与设备物理地址均按 128 字节对齐。若请求更大对齐值 `A`，所有 PE 的对称堆设备内存基地址（`devPtr` 基址）和物理堆基址对 `A` 取模须得到同一余数，才能用相同偏移同时对齐两种地址。此前的普通 Runtime 分配也会影响对称堆的设备内存基地址。只要一个 PE 的余数不兼容，所有 PE 都返回 `AXCL_ERR_SHMEM_UNSUPPORT`、输出 NULL，本次请求不占用对称堆空间。业务允许 128 字节对齐时，可在各 PE 一致地改用 `axShmemMalloc`。
+- **对称 `devPtr` 与远端寻址**：返回的 `symPtr` 是标准 AXCL 设备内存地址（`devPtr`），Host 不得解引用，可直接用于 AXSHMEM RMA、`axclrtMemcpy` 和 `axclrtEngine*`，并支持块内字节偏移运算，但必须通过 [axShmemFree](../c/axshmem_api.md#axShmemFree) 释放（不可调用 `axclrtFree`）。单边 Put/Get 中，远端参数（`remoteDst` / `remoteSrc`）传入本 PE 的对称 `devPtr`，运行时按对称堆偏移定位到目标 `pe`；本地参数（`localSrc` / `localDst`）可为对称 `devPtr` 或普通 [axclrtMalloc](../c/memory_api.md#axclrtMalloc) / [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) 缓冲区。
 - **本地完成与跨 PE 可见性**：
   - 无后缀接口（如 [axShmemPut](../c/axshmem_api.md#axShmemPut)、[axShmemGet](../c/axshmem_api.md#axShmemGet)）在 Host 阻塞等待 Worker 执行完成；`*OnStream` 接口在 Host 发送完成后返回；
   - Host 需要确认本 PE 所有 Stream 上此前提交的 RMA 对目标 PE 可见时调用 [axShmemQuiet](../c/axshmem_api.md#axShmemQuiet)；在 Stream `B` 上调用 [axShmemQuietOnStream](../c/axshmem_api.md#axShmemQuietOnStream) 仅保序 Stream `B` 自身此前提交的 SHMEM 任务，若需让 `B` 排在 Stream `A` 之后须显式建立跨 Stream 依赖（`axclrtRecordEvent` / `axclrtStreamWaitEvent`）或调用 [axShmemFenceOnStream](../c/axshmem_api.md#axShmemFenceOnStream) / [axShmemBarrierAllOnStream](../c/axshmem_api.md#axShmemBarrierAllOnStream)。[axShmemFence](../c/axshmem_api.md#axShmemFence) 与 [axShmemFenceOnStream](../c/axshmem_api.md#axShmemFenceOnStream) 会汇合并保序本 PE 各 Stream 发往目标 `pe` 的先前生产者任务。
@@ -108,7 +108,7 @@ C2C 窗口由底层驱动管理，运行期间的映射稳定性取决于底层�
 |---|---|---|
 | 生命周期与建链 | `axShmemQueryDeviceCaps`、`axShmemGetUniqueId`、`axShmemSetAttrUniqueIdArgs`、`axShmemInitWithAttr`、`axShmemFinalize`、`axShmemAbort` | 支持同 Host 多进程（每进程一个 PE）；`nPes` 范围 `[1, 32]`；有效对称堆须 4 KiB 对齐且 `< 4 GiB`（默认 `256 MiB`，可由 `attr.symmetricHeapSize` 或 `AXSHMEM_SYMMETRIC_SIZE` 指定） |
 | 拓扑与健康查询 | `axShmemMyPe`、`axShmemNPes`、`axShmemGetDevice`、`axShmemGetHeapInfo`、`axShmemPeAccessible`、`axShmemGetPartnerPe`、`axShmemPeerAlive`、`axShmemGetAsyncError` | 支持；覆盖单跳与硬件多跳 C2C 拓扑 |
-| 对称内存管理 | `axShmemMalloc`、`axShmemCalloc`、`axShmemAlign`、`axShmemFree`、`axShmemPtr` | 全 PE 集体操作且不依赖硬件信号堆；保证 128 字节默认对齐；`Align` 接受 `[32, 2^31]` 内的 2 的幂，大于 128 字节的对齐取决于全域堆基址的余数；对称序列不一致返回 `AXCL_ERR_SHMEM_SYMMETRY_MISMATCH` |
+| 对称内存管理 | `axShmemMalloc`、`axShmemCalloc`、`axShmemAlign`、`axShmemFree`、`axShmemPtr` | 全 PE 集体操作且不依赖硬件信号堆；保证 128 字节默认对齐；`Align` 接受 `[32, 2^31]` 内的 2 的幂，大于 128 字节的对齐取决于全域设备内存堆基址与物理堆基址的余数；对称序列不一致返回 `AXCL_ERR_SHMEM_SYMMETRY_MISMATCH` |
 | 单边 RMA | 无后缀阻塞版与 `*OnStream` 异步版成对提供：`Put`、`Get`、`PutSignal`、`Put2D`、`Get2D`、`PutBatch` | 支持；`PutBatch` 单次支持 `1..256` 笔操作 |
 | 硬件信号与同步 | `axShmemSignalAlloc` / `Free`、`axShmemSignalInitLocal` / `ClearLocal` / `ReadLocal`、`axShmemSignalPtr`；无后缀阻塞版与 `*OnStream` 异步版成对提供：`SignalUpdate`、`SignalWait`、`SignalWaitTimeout`、`SignalWaitBatch`、`Fence`、`Quiet`、`BarrierAll` | 支持 16 位硬件信号（`AX_SHMEM_SIGNAL_SET` 与 `AX_SHMEM_CMP_GE`）；本地控制与批量等待单次上限 64 槽 |
 | 版本与诊断 | `axShmemGetVersion`、`axShmemGetErrorString` | 可在初始化前调用 |
@@ -125,21 +125,15 @@ C2C 窗口由底层驱动管理，运行期间的映射稳定性取决于底层�
 
 每一轮屏障都需要域中所有 PE 以相同顺序参与。每个 PE 使用独立进程与不同物理设备。
 
-## 6. NVSHMEM 源码迁移样例
-
-AXSHMEM SDK 仅安装 `axshmem.h`。应用包含 `<axshmem.h>` 并调用 `axShmem*`。源码目录 `host/sample/shmem_nvshmem/` 中的 `nvshmem.h` 是迁移样例的本地精简包装头文件，由该样例用 `#include "nvshmem.h"` 引入。SDK 和 Runtime 均不提供 `nvshmem_*` 或 `nvshmemx_*` API。
-
-该样例中的 `nvshmem.h` 将 NVSHMEM Host/Stream 用法直接映射到 AXSHMEM 接口：`nvshmemx_init_attr` 直接转发到 `axShmemSetAttrUniqueIdArgs` 与 `axShmemInitWithAttr`（支持 `NVSHMEM_SYMMETRIC_SIZE`）；`nvshmem_malloc` / `calloc` / `align` / `free` 直接调用集体 `axShmem*` 内存接口；无后缀 `nvshmem_putmem` / `getmem` 调用阻塞式 `axShmemPut` / `axShmemGet`，`nvshmemx_*_on_stream` 调用 `axShmem*OnStream`。使用硬件信号请直接调用 AXSHMEM 接口，设备侧互操作可用 `axShmemPtr` 检查直访标志。
-
-## 7. 部署约束
+## 6. 部署约束
 
 - Host 库 `libaxshmem.so`、AXCL Device Worker 与设备侧 `libax_shmem.so` 必须来自同一发布版本；版本不匹配时，建域可能返回 `AXCL_ERR_SHMEM_UNSUPPORT`；
 - 当前面向 Linux 同 Host 的可达 C2C 域，要求所有参与 PE 位于同一 Host（每进程一个 PE）、使用互不相同的物理设备且设备间存在有效 C2C 路由（单跳或硬件多跳）；所有进程须具有相同的有效 UID 和网络命名空间；
 - 在 AX8860 四芯 Gen5 ×4 环形拓扑上，应避免两组对角设备同时发起大块双向 Put（可能触发源流同步超时）；建议保留四 PE 域，分阶段每次只让一组对角设备双向传输，并在两侧源流同步完成后再启动另一组；
-- `libaxshmem.so` 为可选链接组件（CMake 目标 `axcl::shmem`，pkg-config 文件 `axshmem.pc`，依赖 `axcl_rt`）；
+- AXSHMEM SDK 仅安装 `axshmem.h`，应用包含 `<axshmem.h>` 并调用 `axShmem*` 接口；`libaxshmem.so` 为可选链接组件（CMake 目标 `axcl::shmem`，pkg-config 文件 `axshmem.pc`，依赖 `axcl_rt`）；
 - AXSHMEM 错误使用 `AXCL_SHMEM` 子模块 ID `0x5D`，可通过 [axShmemGetErrorString](../c/axshmem_api.md#axShmemGetErrorString) 查询错误描述。
 
-## 8. 相关文档
+## 7. 相关文档
 
 - [AXSHMEM API](../c/axshmem_api.md)：AXSHMEM 公共接口的参数、返回值与调用示例；
 - [集合通信](collective.md)：面向集体归约与 P2P 的 AXCCL 架构；

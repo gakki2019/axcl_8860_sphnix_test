@@ -382,7 +382,7 @@ Description of one tensor passed to a CPU kernel.
 
 ```c
 typedef struct axclrtCpuKernelTensor {
-    void *devPtr;                                  /**< Device memory handle from axclrtMalloc / axclrtMallocCached. */
+    void *devPtr;                                  /**< Device memory address (base or interior offset) from axclrtMalloc / axclrtMallocCached, or registered via axclrtMemMapDevAddr. */
     uint64_t size;                                 /**< Byte length used by the kernel, starting at devPtr. */
     AX_ENGINE_DATA_TYPE_T dataType;                /**< Element data type. */
     uint32_t dimCount;                             /**< Number of valid entries in dims. */
@@ -394,7 +394,7 @@ typedef struct axclrtCpuKernelTensor {
 
 | Name | Type | Description |
 |---|---|---|
-| devPtr | void * | Device memory handle from axclrtMalloc / axclrtMallocCached. |
+| devPtr | void * | Device memory address (base or interior offset) from axclrtMalloc / axclrtMallocCached, or registered via axclrtMemMapDevAddr. |
 | size | uint64_t | Byte length used by the kernel, starting at devPtr. |
 | dataType | AX_ENGINE_DATA_TYPE_T | Element data type. |
 | dimCount | uint32_t | Number of valid entries in dims. |
@@ -412,8 +412,8 @@ External hardware device memory descriptor for interoperability.
 typedef struct axclrtDevMemDesc {
     int32_t device_id;     /**< Virtual device ID (0, 1, ...). */
     uint32_t flags;        /**< Reserved; must be 0 on input and is set to 0 on output. */
-    uint64_t device_pa;    /**< Device PA of the described interval's first byte (must not be 0 or a device memory handle returned by AXCL). */
-    uint64_t device_va;    /**< Corresponding Native Device VA, or 0 when no VA is available. Never a Host pointer or a device memory handle returned by AXCL. */
+    uint64_t device_pa;    /**< Device PA of the described interval's first byte (must not be 0 or a Device memory address returned by AXCL). */
+    uint64_t device_va;    /**< Corresponding Native Device VA, or 0 when no VA is available. Never a Host pointer or a Device memory address returned by AXCL. */
     uint64_t size;         /**< Byte length starting at device_pa/device_va (must be > 0). */
 } axclrtDevMemDesc;
 ```
@@ -424,8 +424,8 @@ typedef struct axclrtDevMemDesc {
 |---|---|---|
 | device_id | int32_t | Virtual device ID (0, 1, ...). |
 | flags | uint32_t | Reserved; must be 0 on input and is set to 0 on output. |
-| device_pa | uint64_t | Device PA of the described interval's first byte (must not be 0 or a device memory handle returned by AXCL). |
-| device_va | uint64_t | Corresponding Native Device VA, or 0 when no VA is available. Never a Host pointer or a device memory handle returned by AXCL. |
+| device_pa | uint64_t | Device PA of the described interval's first byte (must not be 0 or a Device memory address returned by AXCL). |
+| device_va | uint64_t | Corresponding Native Device VA, or 0 when no VA is available. Never a Host pointer or a Device memory address returned by AXCL. |
 | size | uint64_t | Byte length starting at device_pa/device_va (must be > 0). |
 
 <br>

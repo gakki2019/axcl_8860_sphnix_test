@@ -9,14 +9,14 @@
 - [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey)：导出设备内存用于跨进程共享，并获取 IPC Key。
 - [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey)：通过 IPC Key 导入共享的设备内存。
 - [axclrtIpcMemSetImportPid](#axclrtIpcMemSetImportPid)：为已导出的 IPC Key 设置目标 Host TGID 白名单。
-- [axclrtMalloc](#axclrtMalloc)：在调用线程当前 Context 所属的设备上分配物理连续内存。
-- [axclrtMallocCached](#axclrtMallocCached)：在当前 Context 所属的设备上分配 cached 物理连续内存。
+- [axclrtMalloc](#axclrtMalloc)：在调用线程当前 Context 所属的设备上分配 `size` 字节的非 cached 物理连续线性内存。
+- [axclrtMallocCached](#axclrtMallocCached)：在调用线程当前 Context 所属的设备上分配 `size` 字节的 cached 物理连续线性内存。
 - [axclrtMallocHost](#axclrtMallocHost)：分配 Host 虚拟内存。
 - [axclrtMemFlush](#axclrtMemFlush)：将一段 cached 设备内存的 cache 数据写回 DDR。
-- [axclrtMemGetAddressRange](#axclrtMemGetAddressRange)：获取 AXCL runtime 管理的内存分配或外部注册的基地址句柄和大小。
-- [axclrtMemGetDevAddr](#axclrtMemGetDevAddr)：由设备内存句柄导出底层的 Device 物理地址和虚拟地址。
+- [axclrtMemGetAddressRange](#axclrtMemGetAddressRange)：获取 AXCL runtime 管理的内存分配或外部注册的设备内存基地址和大小。
+- [axclrtMemGetDevAddr](#axclrtMemGetDevAddr)：由设备内存地址导出底层的 Device 物理地址和虚拟地址。
 - [axclrtMemInvalidate](#axclrtMemInvalidate)：使一段 cached 设备内存对应的 cache 内容失效。
-- [axclrtMemMapDevAddr](#axclrtMemMapDevAddr)：将外部设备内存（例如来自 Native 模块的内存）注册为临时映射的设备指针。
+- [axclrtMemMapDevAddr](#axclrtMemMapDevAddr)：将外部设备内存（例如来自 Native 模块的内存）注册为设备内存地址。
 - [axclrtMemUnmapDevAddr](#axclrtMemUnmapDevAddr)：注销通过 [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 注册的外部设备内存。
 - [axclrtMemcmp](#axclrtMemcmp)：同步判断两段设备内存中的字节是否完全相同。
 - [axclrtMemcmpAsync](#axclrtMemcmpAsync)：将两段设备内存的比较操作异步提交到指定的 Stream。
@@ -50,7 +50,7 @@ AXCL_EXPORT axclError axclrtFree(void *devPtr);
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| devPtr | in | [axclrtMalloc](#axclrtMalloc)、[axclrtMallocCached](#axclrtMallocCached) 返回的设备内存基地址，或通过 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 导入的设备内存基地址。 |
+| devPtr | in | [axclrtMalloc](#axclrtMalloc)、[axclrtMallocCached](#axclrtMallocCached) 返回的或通过 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 导入的设备内存基地址。 |
 
 #### 2.1.3. 返回值
 
@@ -59,11 +59,10 @@ AXCL_EXPORT axclError axclrtFree(void *devPtr);
 
 #### 2.1.4. 说明
 
-- 本函数可以释放由 [axclrtMalloc](#axclrtMalloc) 或 [axclrtMallocCached](#axclrtMallocCached) 分配的设备内存，以及通过 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 导入的本地虚拟地址映射。必须传入内存分配的基地址句柄，内部指针会被拒绝。
-- 对于导入的内存（[axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey)），本函数只释放本地虚拟地址映射，不释放 Producer 进程分配的底层 Device 物理内存。
-- 对于本进程分配的设备内存，调用线程必须将拥有该内存的设备所对应的 Context 设为当前 Context。对于导入的内存，不需要当前 Context。
-- 释放本进程分配的内存前，本函数会删除其 IPC 导出 Key 和 Producer 引用（如果存在）。旧 Key 不能再次导入，包括物理地址被复用之后。Consumer 的 IPC 引用和导入句柄不会被撤销，仍须分别调用 Close 和 Free 清理。
-- Producer 必须等待所有 Consumer 使用结束。自动撤销 Key 不会同步 Consumer，也不能保证其已有句柄在物理内存释放后仍可安全使用。
+- 本函数可以释放由 [axclrtMalloc](#axclrtMalloc) 或 [axclrtMallocCached](#axclrtMallocCached) 分配的设备内存，以及通过 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 导入的本地设备内存地址映射。必须传入基地址，块内偏移地址会被拒绝。
+- 对于导入的内存（[axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey)），本函数只释放本地设备内存地址映射，不释放 Producer 进程分配的底层 Device 物理内存。
+- 释放本进程分配的内存前，本函数会删除其 IPC 导出 Key 和 Producer 引用（如果存在）。旧 Key 不能再次导入，包括物理地址被复用之后。Consumer 的 IPC 引用和导入的设备内存地址不会被撤销，仍须分别调用 Close 和 Free 清理。
+- Producer 必须等待所有 Consumer 使用结束。自动撤销 Key 不会同步 Consumer，也不能保证其已有设备内存地址在物理内存释放后仍可安全使用。
 - Producer 仍可在 Free 前显式调用 [axclrtIpcMemClose](#axclrtIpcMemClose)。自动撤销后再次 Close 旧 Key 会失败，除非调用者仍持有导入引用。若撤销成功后远端内存释放失败，导出登记不会恢复；若撤销失败，本函数不会释放物理内存。
 - 释放本进程分配的内存需要配套支持 IPC 导出撤销的 Runtime 驱动。
 - 本函数成功后，`devPtr` 失效，不能再次使用。
@@ -101,7 +100,7 @@ AXCL_EXPORT axclError axclrtFreeHost(void *hostPtr);
 
 #### 2.2.4. 说明
 
-- 本函数只能释放由 [axclrtMallocHost](#axclrtMallocHost) 分配的 Host 虚拟内存。内部指针、Device 地址以及已经释放的内存会被拒绝。
+- 本函数只能释放由 [axclrtMallocHost](#axclrtMallocHost) 分配的 Host 虚拟内存。块内偏移地址、设备内存地址以及已经释放的内存会被拒绝。
 - 不需要当前 Context。释放内存时也不需要使用分配该内存时的设备。
 - 至少需要一个可用的已激活设备。对于非 NULL 指针，会先检查该条件，再检查内存分配是否有效；如果没有满足条件的设备，本函数失败，该内存分配仍然有效。
 - 调用本函数前，应用必须确保所有使用 `hostPtr` 的异步操作已经完成。
@@ -172,12 +171,12 @@ AXCL_EXPORT axclError axclrtIpcMemClose(const char *key);
 
 #### 2.4.4. 说明
 
-- Producer 进程（调用 [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey) 的进程）和 Consumer 进程（调用 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 的进程）应在释放句柄前调用本函数清理 IPC 引用。Producer 调用 [axclrtFree](#axclrtFree) 也会删除尚未关闭的导出引用；Consumer 仍须为每次导入调用本函数。
+- Producer 进程（调用 [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey) 的进程）和 Consumer 进程（调用 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 的进程）应在释放设备内存基地址前调用本函数清理 IPC 引用。Producer 调用 [axclrtFree](#axclrtFree) 也会删除尚未关闭的导出引用；Consumer 仍须为每次导入调用本函数。
 - 调用进程未持有 `key` 的 IPC 引用时，本函数失败。
 - 每次调用释放一个 IPC 引用。多次导入 `key` 的进程必须针对每次导入各调用一次本函数。如果该进程同时也导出了 `key`，则先释放其导入引用，再释放其导出引用。
 - Producer 进程关闭 `key` 后，新的 `key` 导入请求会失败。
 - 对同一个 Key，所有 Consumer 进程应先于 Producer 进程调用 [axclrtIpcMemClose](#axclrtIpcMemClose)。
-- 本函数释放驱动中的 IPC 引用，但不释放本地虚拟地址映射。请使用 [axclrtFree](#axclrtFree) 释放该内存指针。
+- 本函数释放驱动中的 IPC 引用，但不释放本地设备内存地址映射。请使用 [axclrtFree](#axclrtFree) 释放该基地址。
 
 #### 2.4.5. 参考
 
@@ -216,7 +215,7 @@ AXCL_EXPORT axclError axclrtIpcMemGetExportKey(void *devPtr, char *key, size_t l
 #### 2.5.4. 说明
 
 - `devPtr` 必须是调用进程通过 [axclrtMalloc](#axclrtMalloc) 或 [axclrtMallocCached](#axclrtMallocCached) 创建的内存分配的基地址。
-- 内部偏移指针、通过 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 导入的内存，以及通过 [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 注册的外部内存，都不能导出。
+- 块内偏移地址、通过 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 导入的内存，以及通过 [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 注册的外部内存，都不能导出。
 - 一个内存分配同一时间只能有一个已导出的 Key。在本进程通过 [axclrtIpcMemClose](#axclrtIpcMemClose) 关闭现有 Key 之前，再次导出会失败。
 
 #### 2.5.5. 参考
@@ -243,22 +242,22 @@ AXCL_EXPORT axclError axclrtIpcMemImportByKey(void **devPtr, const char *key);
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| devPtr | out | 用于返回调用者地址空间中导入的设备内存句柄。不能为 NULL。 |
+| devPtr | out | 用于返回调用者地址空间中导入的设备内存基地址。不能为 NULL。 |
 | key | in | [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey) 返回的以空字符结尾的 IPC Key 字符串。不能为 NULL。 |
 
 #### 2.6.3. 返回值
 
-- `AXCL_SUCC`：成功导入共享的设备内存，并将其句柄写入 `devPtr`。
+- `AXCL_SUCC`：成功导入共享的设备内存，并将其基地址写入 `devPtr`。
 - 其他错误：失败。
 
 #### 2.6.4. 说明
 
-- 每次成功调用都会为共享的设备内存创建一个新的本地句柄，并持有 `key` 的一个 IPC 引用。同一进程再次导入同一 Key 时，返回不同的句柄。
+- 每次成功调用都会为共享的设备内存创建一个新的本地设备内存基地址，并持有 `key` 的一个 IPC 引用。同一进程再次导入同一 Key 时，返回不同的基地址。
 - 拥有该共享内存的设备必须在调用进程中处于激活状态。
 - `key` 不是当前已导出的 Key，或者该 Key 以 [AXCL_IPC_EXPORT_FLAG_DEFAULT](reference/macro.md#AXCL_IPC_EXPORT_FLAG_DEFAULT) 导出且调用进程不在其白名单中时，本函数失败。
-- 对于每次成功导入，调用者都必须通过 [axclrtIpcMemClose](#axclrtIpcMemClose) 释放 IPC 引用，并通过 [axclrtFree](#axclrtFree) 释放本地句柄。不能将导入的句柄传给 [axclrtMemUnmapDevAddr](#axclrtMemUnmapDevAddr)。
-- 导入的句柄没有 Native Device 虚拟地址；对该句柄调用 [axclrtMemGetDevAddr](#axclrtMemGetDevAddr) 时，device_va 返回 0。
-- 生命周期约束：Producer 进程中内存分配的生命周期必须完全覆盖 Consumer 的使用期间。关闭 Key 或销毁 Consumer 句柄不会协调物理内存的保留；Producer 过早释放内存会导致未定义行为（悬空的硬件访问）。
+- 对于每次成功导入，调用者都必须通过 [axclrtIpcMemClose](#axclrtIpcMemClose) 释放 IPC 引用，并通过 [axclrtFree](#axclrtFree) 释放本地设备内存基地址。不能将导入的设备内存地址传给 [axclrtMemUnmapDevAddr](#axclrtMemUnmapDevAddr)。
+- 导入的设备内存地址没有 Native Device 虚拟地址；对该设备内存地址调用 [axclrtMemGetDevAddr](#axclrtMemGetDevAddr) 时，device_va 返回 0。
+- 生命周期约束：Producer 进程中内存分配的生命周期必须完全覆盖 Consumer 的使用期间。关闭 Key 或释放 Consumer 设备内存地址不会协调物理内存的保留；Producer 过早释放内存会导致未定义行为（悬空的硬件访问）。
 
 #### 2.6.5. 参考
 
@@ -312,7 +311,9 @@ AXCL_EXPORT axclError axclrtIpcMemSetImportPid(const char *key, const int32_t *t
 
 ### 2.8. axclrtMalloc
 
-在调用线程当前 Context 所属的设备上分配物理连续内存。
+在调用线程当前 Context 所属的设备上分配 `size` 字节的非 cached 物理连续线性内存。
+
+本接口分配的内存不带 cache（非 cached），Device CPU 与 NPU / DMA 之间无需用户维护 cache 一致性。本接口与 [axclrtMallocCached](#axclrtMallocCached) 返回同一种设备内存地址，区别仅在于本接口分配的是非 cached 内存，而 [axclrtMallocCached](#axclrtMallocCached) 分配的是 cached 内存，需要按需维护 cache 一致性。
 
 #### 2.8.1. 函数
 
@@ -324,7 +325,7 @@ AXCL_EXPORT axclError axclrtMalloc(void **devPtr, size_t size, axclrtMemMallocPo
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| devPtr | out | 成功时返回表示设备内存的不透明句柄。 |
+| devPtr | out | 成功时返回已分配内存的设备内存基地址。 |
 | size | in | 要分配的字节数，至少为 1，且不得超过 Device 侧 CMM 单次分配上限。 |
 | policy | in | 设备内存分配策略。 |
 
@@ -335,9 +336,9 @@ AXCL_EXPORT axclError axclrtMalloc(void **devPtr, size_t size, axclrtMemMallocPo
 
 #### 2.8.4. 说明
 
-- 本接口不会初始化分配的内存；如需初始化，请调用 [axclrtMemset](#axclrtMemset)。
-- `devPtr` 是供 AXCL API 使用的不透明句柄，不是 Host 指针，Host 应用不能直接解引用，也不能将其视为物理地址。
-- 释放内存时，必须将同一设备的 Context 设为当前 Context，并使用基地址句柄调用 [axclrtFree](#axclrtFree)。
+- `devPtr` 是由 AXCL Runtime 管理的设备内存地址，仅可用于 AXCL API，支持在本次分配范围内进行字节偏移运算（如 `(uint8_t *)devPtr + offset`）。
+- `devPtr` 不可在 Host 侧解引用，也不是 Device 物理地址（Device PA）或 Device 虚拟地址（Device VA），不能直接传给 NATIVE SDK 接口；如需底层 Device PA / VA，请通过 [axclrtMemGetDevAddr](#axclrtMemGetDevAddr) 导出。
+- 调用 [axclrtFree](#axclrtFree) 或 [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey) 时必须传入本接口返回的基地址，块内偏移地址会被拒绝。
 - 频繁申请和释放内存会影响性能，建议预先分配内存或进行二次管理。
 
 #### 2.8.5. 示例
@@ -351,6 +352,7 @@ AXCL_EXPORT axclError axclrtMalloc(void **devPtr, size_t size, axclrtMemMallocPo
 #### 2.8.6. 参考
 
 - [axclrtFree](#axclrtFree)
+- [axclrtMallocCached](#axclrtMallocCached)
 
 <br>
 
@@ -358,7 +360,11 @@ AXCL_EXPORT axclError axclrtMalloc(void **devPtr, size_t size, axclrtMemMallocPo
 
 ### 2.9. axclrtMallocCached
 
-在当前 Context 所属的设备上分配 cached 物理连续内存。
+在调用线程当前 Context 所属的设备上分配 `size` 字节的 cached 物理连续线性内存。
+
+本接口分配的内存带 cache。在 Device CPU 与 NPU / DMA 等硬件之间共享数据时，需要调用方按需使用 [axclrtMemFlush](#axclrtMemFlush) 和 [axclrtMemInvalidate](#axclrtMemInvalidate) 维护 cache 一致性。
+
+本接口与 [axclrtMalloc](#axclrtMalloc) 返回同一种设备内存地址，寻址规则相同。本接口分配的内存带有 [AXCL_POINTER_ATTRIBUTE_FLAG_CACHED](reference/enum.md#AXCL_POINTER_ATTRIBUTE_FLAG_CACHED) 标志（可通过 [axclrtPointerGetAttributes](#axclrtPointerGetAttributes) 查询），而 [axclrtMalloc](#axclrtMalloc) 分配的是非 cached 内存。
 
 #### 2.9.1. 函数
 
@@ -370,7 +376,7 @@ AXCL_EXPORT axclError axclrtMallocCached(void **devPtr, size_t size, axclrtMemMa
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| devPtr | out | 成功时返回表示 cached 设备内存的不透明句柄。 |
+| devPtr | out | 成功时返回已分配 cached 内存的设备内存基地址。 |
 | size | in | 要分配的字节数，至少为 1，且不得超过 Device 侧 CMM 单次分配上限。 |
 | policy | in | 设备内存分配策略。 |
 
@@ -381,13 +387,14 @@ AXCL_EXPORT axclError axclrtMallocCached(void **devPtr, size_t size, axclrtMemMa
 
 #### 2.9.4. 说明
 
-- 返回的内存分配会记录 [AXCL_POINTER_ATTRIBUTE_FLAG_CACHED](reference/enum.md#AXCL_POINTER_ATTRIBUTE_FLAG_CACHED) 属性，可以通过 [axclrtPointerGetAttributes](#axclrtPointerGetAttributes) 查询。
-- `devPtr` 是供 AXCL API 使用的不透明句柄，Host 不能直接解引用，也不能将其视为物理地址。
+- `devPtr` 是由 AXCL Runtime 管理的设备内存地址，仅可用于 AXCL API，支持在本次分配范围内进行字节偏移运算（如 `(uint8_t *)devPtr + offset`）。
+- `devPtr` 不可在 Host 侧解引用，也不是 Device 物理地址（Device PA）或 Device 虚拟地址（Device VA），不能直接传给 NATIVE SDK 接口；如需底层 Device PA / VA，请通过 [axclrtMemGetDevAddr](#axclrtMemGetDevAddr) 导出。
 - 根据需要调用 [axclrtMemFlush](#axclrtMemFlush) 和 [axclrtMemInvalidate](#axclrtMemInvalidate) 维护缓存一致性。
-- 释放内存时，必须将同一设备的 Context 设为当前 Context，并使用基地址句柄调用 [axclrtFree](#axclrtFree)。
+- 调用 [axclrtFree](#axclrtFree) 或 [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey) 时必须传入本接口返回的基地址，块内偏移地址会被拒绝。
 
 #### 2.9.5. 参考
 
+- [axclrtMalloc](#axclrtMalloc)
 - [axclrtFree](#axclrtFree)
 - [axclrtMemFlush](#axclrtMemFlush)
 - [axclrtMemInvalidate](#axclrtMemInvalidate)
@@ -448,7 +455,7 @@ AXCL_EXPORT axclError axclrtMemFlush(void *devPtr, size_t size);
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| devPtr | in | 要刷新范围的起始设备内存句柄。 |
+| devPtr | in | 要刷新范围的起始设备内存地址（基地址或块内偏移地址）。 |
 | size | in | 要刷新的字节数，至少为 1，且范围必须位于同一块已分配的 Device 内存内。 |
 
 #### 2.11.3. 返回值
@@ -472,7 +479,7 @@ AXCL_EXPORT axclError axclrtMemFlush(void *devPtr, size_t size);
 
 ### 2.12. axclrtMemGetAddressRange
 
-获取 AXCL runtime 管理的内存分配或外部注册的基地址句柄和大小。
+获取 AXCL runtime 管理的内存分配或外部注册的设备内存基地址和大小。
 
 #### 2.12.1. 函数
 
@@ -484,8 +491,8 @@ AXCL_EXPORT axclError axclrtMemGetAddressRange(void *ptr, void **base, size_t *s
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| ptr | in | 内存分配或注册的起始地址或内部任意字节的地址。不能为 NULL。 |
-| base | out | 用于返回其基地址句柄。不能为 NULL。 |
+| ptr | in | 设备内存分配或注册的基地址或块内偏移地址。不能为 NULL。 |
+| base | out | 用于返回其基地址。不能为 NULL。 |
 | size | out | 用于返回其分配或注册的总字节数。不能为 NULL。 |
 
 #### 2.12.3. 返回值
@@ -495,9 +502,9 @@ AXCL_EXPORT axclError axclrtMemGetAddressRange(void *ptr, void **base, size_t *s
 
 #### 2.12.4. 说明
 
-- 同时接受基地址和内部切片指针，二者返回相同的基地址句柄和总大小。
-- 只接受 AXCL runtime 管理的设备内存句柄。`ptr` 不在有效的设备内存分配或注册范围内时（包括 [axclrtMallocHost](#axclrtMallocHost) 分配的 Host 内存），本函数失败。
-- 对于通过 [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 注册的外部内存，返回该注册的基地址句柄和大小，即使该注册只描述 Native 内存分配的一个子范围。本函数不会还原原始 Native 内存分配的基地址。
+- 同时接受基地址和块内偏移地址，二者返回相同的基地址和总大小。
+- 只接受 AXCL runtime 管理的设备内存地址。`ptr` 不在有效的设备内存分配或注册范围内时（包括 [axclrtMallocHost](#axclrtMallocHost) 分配的 Host 内存），本函数失败。
+- 对于通过 [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 注册的外部内存，返回该注册的基地址和大小，即使该注册只描述 Native 内存分配的一个子范围。本函数不会还原原始 Native 内存分配的基地址。
 
 <br>
 
@@ -505,7 +512,7 @@ AXCL_EXPORT axclError axclrtMemGetAddressRange(void *ptr, void **base, size_t *s
 
 ### 2.13. axclrtMemGetDevAddr
 
-由设备内存句柄导出底层的 Device 物理地址和虚拟地址。
+由设备内存地址导出底层的 Device 物理地址和虚拟地址。
 
 #### 2.13.1. 函数
 
@@ -517,7 +524,7 @@ AXCL_EXPORT axclError axclrtMemGetDevAddr(const void *devPtr, uint64_t access_si
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| devPtr | in | AXCL runtime 管理的有效设备内存指针（基地址指针或内部切片）。不能为 NULL。 |
+| devPtr | in | AXCL runtime 管理的有效设备内存地址（基地址或块内偏移地址）。不能为 NULL。 |
 | access_size | in | 预期访问的字节跨度。为 0 时导出切片的剩余长度。不能超过从 `devPtr` 到其所属分配或注册末尾的字节数。 |
 | desc | out | 用于返回物理地址和虚拟地址描述符。不能为 NULL。 |
 
@@ -549,7 +556,7 @@ AXCL_EXPORT axclError axclrtMemInvalidate(void *devPtr, size_t size);
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| devPtr | in | 要使 cache 失效范围的起始设备内存句柄。 |
+| devPtr | in | 要使 cache 失效范围的起始设备内存地址（基地址或块内偏移地址）。 |
 | size | in | 要处理的字节数，至少为 1，且范围必须位于同一块已分配的 Device 内存内。 |
 
 #### 2.14.3. 返回值
@@ -573,7 +580,7 @@ AXCL_EXPORT axclError axclrtMemInvalidate(void *devPtr, size_t size);
 
 ### 2.15. axclrtMemMapDevAddr
 
-将外部设备内存（例如来自 Native 模块的内存）注册为临时映射的设备指针。
+将外部设备内存（例如来自 Native 模块的内存）注册为设备内存地址。
 
 #### 2.15.1. 函数
 
@@ -586,7 +593,7 @@ AXCL_EXPORT axclError axclrtMemMapDevAddr(const axclrtDevMemDesc *desc, void **d
 | 名称 | 方向 | 说明 |
 |---|---|---|
 | desc | in | 描述该区间的 Device 物理地址、可选的 Native Device 虚拟地址、大小和设备 ID。不能为 NULL。desc->size 和 desc->device_pa 必须非零，desc->flags 必须为 0，desc->device_id 必须对应一个在调用进程中已激活的设备。 |
-| devPtr | out | 用于返回本次注册的基地址句柄，其偏移 0 对应 desc->device_pa。调用 [axclrtMemUnmapDevAddr](#axclrtMemUnmapDevAddr) 时必须传入该值本身。不能为 NULL。 |
+| devPtr | out | 用于返回本次注册的基地址，其偏移 0 对应 desc->device_pa。调用 [axclrtMemUnmapDevAddr](#axclrtMemUnmapDevAddr) 时必须传入该值本身。不能为 NULL。 |
 
 #### 2.15.3. 返回值
 
@@ -596,10 +603,10 @@ AXCL_EXPORT axclError axclrtMemMapDevAddr(const axclrtDevMemDesc *desc, void **d
 #### 2.15.4. 说明
 
 - 严格按传入的区间注册，并保留其物理地址和虚拟地址。该区间可以从 Native 内存分配的基地址或内部任意字节开始。本函数不会查找原始分配的基地址，也不会扩展范围。
-- device_pa 必须是 Device 物理地址，例如 Native API 或 [axclrtMemGetDevAddr](#axclrtMemGetDevAddr) 返回的地址。将 AXCL 返回的设备内存句柄作为 device_pa 传入会被拒绝。device_va 是 Device 侧地址，因此不做检查。
-- 本操作只创建句柄，既不创建 Native 虚拟地址映射，也不接管所有权。Native API 输出虚拟地址时必须保留该地址；该 API 不提供虚拟地址时可以为 0。
+- device_pa 必须是 Device 物理地址，例如 Native API 或 [axclrtMemGetDevAddr](#axclrtMemGetDevAddr) 返回的地址。将 AXCL 返回的设备内存地址作为 device_pa 传入会被拒绝。device_va 是 Device 侧地址，因此不做检查。
+- 本操作只创建设备内存地址，既不创建 Native 虚拟地址映射，也不接管所有权。Native API 输出虚拟地址时必须保留该地址；该 API 不提供虚拟地址时可以为 0。
 - 调用者必须确保非零的物理地址和虚拟地址指向指定设备上的同一字节，整个区间都有有效内存支撑，并且该虚拟地址在使用它的 Native 执行上下文中有效。runtime 的范围检查只校验描述符的数值边界，不校验其 Native 内存支撑或地址对应关系。
-- 在所有使用该句柄的操作完成并移除本次注册之前，Native 内存及其 Native 虚拟地址映射必须保持有效。请保留原始 Native 内存分配和映射句柄，用于 Native 释放。
+- 在所有使用该设备内存地址的操作完成并移除本次注册之前，Native 内存及其 Native 虚拟地址映射必须保持有效。请保留原始 Native 内存分配和映射句柄，用于 Native 释放。
 - 允许注册重叠的区间。调用者必须协调所有使用者，并在每个注册和每个 Native 使用者都结束前保留底层内存；本函数不提供自动的生命周期跟踪。
 
 <br>
@@ -620,7 +627,7 @@ AXCL_EXPORT axclError axclrtMemUnmapDevAddr(void *devPtr);
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| devPtr | in | [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 返回的设备内存基地址指针。不能为 NULL。 |
+| devPtr | in | [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 返回的设备内存基地址。不能为 NULL。 |
 
 #### 2.16.3. 返回值
 
@@ -629,10 +636,10 @@ AXCL_EXPORT axclError axclrtMemUnmapDevAddr(void *devPtr);
 
 #### 2.16.4. 说明
 
-- 必须传入 [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 返回的基地址句柄本身，注册的是子范围时也是如此。内部指针以及并非由 [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 创建的句柄（例如 [axclrtMalloc](#axclrtMalloc) 返回的句柄）会被拒绝。
-- 同一句柄正在被其他线程并发释放时，本函数失败。
-- 只移除本次注册，不释放 Native 内存，不解除 Native 虚拟地址映射，也不移除其他注册。调用者必须先完成使用该句柄的操作，然后在这些资源的所有使用者都结束后，使用原始句柄通过对应的 Native API 释放 Native 资源。
-- 设备 reset 会移除该设备上的所有注册。reset 前获得的句柄必须丢弃，不能传给本函数；之后的注册可能得到数值相同的句柄。
+- 必须传入 [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 返回的基地址本身，注册的是子范围时也是如此。块内偏移地址以及并非由 [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 创建的设备内存地址（例如 [axclrtMalloc](#axclrtMalloc) 返回的地址）会被拒绝。
+- 同一设备内存地址正在被其他线程并发释放时，本函数失败。
+- 只移除本次注册，不释放 Native 内存，不解除 Native 虚拟地址映射，也不移除其他注册。调用者必须先完成使用该设备内存地址的操作，然后在这些资源的所有使用者都结束后，使用原始句柄通过对应的 Native API 释放 Native 资源。
+- 设备 reset 会移除该设备上的所有注册。reset 前获得的设备内存地址必须丢弃，不能传给本函数；之后的注册可能得到数值相同的设备内存地址。
 
 <br>
 
@@ -652,8 +659,8 @@ AXCL_EXPORT axclError axclrtMemcmp(const void *devPtr1, const void *devPtr2, siz
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| devPtr1 | in | 第一段设备内存的地址。 |
-| devPtr2 | in | 第二段设备内存的地址。 |
+| devPtr1 | in | 第一段设备内存的起始地址（基地址或块内偏移地址）。 |
+| devPtr2 | in | 第二段设备内存的起始地址（基地址或块内偏移地址）。 |
 | count | in | 要比较的字节数，至少为 1，且每个范围都必须位于一块已分配的 Device 内存内。 |
 
 #### 2.17.3. 返回值
@@ -688,8 +695,8 @@ AXCL_EXPORT axclError axclrtMemcmpAsync(const void *devPtr1, const void *devPtr2
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| devPtr1 | in | 第一段设备内存的地址。 |
-| devPtr2 | in | 第二段设备内存的地址。 |
+| devPtr1 | in | 第一段设备内存的起始地址（基地址或块内偏移地址）。 |
+| devPtr2 | in | 第二段设备内存的起始地址（基地址或块内偏移地址）。 |
 | count | in | 要比较的字节数，至少为 1，且每个范围都必须位于一块已分配的 Device 内存内。 |
 | stream | in | 接收比较操作的 Stream。 |
 
@@ -728,8 +735,8 @@ AXCL_EXPORT axclError axclrtMemcpy(void *dstPtr, const void *srcPtr, size_t coun
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| dstPtr | in | 目标地址，其含义由 `kind` 决定。 |
-| srcPtr | in | 源地址，其含义由 `kind` 决定。 |
+| dstPtr | in | 目标地址，其含义由 `kind` 决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
+| srcPtr | in | 源地址，其含义由 `kind` 决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | count | in | 要复制的字节数，必须大于 0。 |
 | kind | in | 复制方向及地址类型。 |
 
@@ -744,6 +751,7 @@ AXCL_EXPORT axclError axclrtMemcpy(void *dstPtr, const void *srcPtr, size_t coun
 - 本函数支持 [axclrtMemcpyKind](reference/enum.md#axclrtMemcpyKind) 的全部取值，包括同一设备内和不同设备之间的 Device-to-Device 复制。
 - 调用线程必须已有当前 Context，并且源、目标内存范围在函数返回前必须保持有效。所有设备内存必须属于该 Context 所关联的设备；不同设备之间的 Device-to-Device 复制除外，此时当前设备必须拥有源内存或目标内存之一，并且必须已通过 [axclrtDeviceEnablePeerAccess](device_api.md#axclrtDeviceEnablePeerAccess) 启用到另一设备的 Peer Access。
 - 仅当两个设备位于同一卡上时，才支持不同设备之间的 Device-to-Device 复制；位于不同卡上的设备之间的复制会失败，即使已启用 Peer Access。
+- 设备与非 [axclrtMallocHost](#axclrtMallocHost) 分配的 Host 内存之间的大块复制会在内部分段传输，使同时锁定的 Host 内存量有上限。请在一次调用中传入完整长度。复制失败时，目标范围的内容未定义。
 
 #### 2.19.5. 示例
 
@@ -782,9 +790,9 @@ AXCL_EXPORT axclError axclrtMemcpy2d(void *dstPtr, size_t dpitch, const void *sr
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| dstPtr | out | 目标矩形第一行的地址，其含义由 `kind` 决定。 |
+| dstPtr | out | 目标矩形第一行的地址，其含义由 `kind` 决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | dpitch | in | 目标内存中相邻两行起始地址之间的字节数，不能小于 `width`。 |
-| srcPtr | in | 源矩形第一行的地址，其含义由 `kind` 决定。 |
+| srcPtr | in | 源矩形第一行的地址，其含义由 `kind` 决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | spitch | in | 源内存中相邻两行起始地址之间的字节数，不能小于 `width`。 |
 | width | in | 每行复制的字节数，必须大于 0。 |
 | height | in | 复制的行数，必须大于 0，且不超过 UINT32_MAX。 |
@@ -804,7 +812,7 @@ AXCL_EXPORT axclError axclrtMemcpy2d(void *dstPtr, size_t dpitch, const void *sr
 - 复制完成前，CPU 不能读写 Host 端跨度内的任何部分，包括 padding。
 - 在非 DMA coherent 的设备上（所有 AX8860 本地设备都属于此类），把设备数据复制到普通 Host 内存（例如 malloc 分配的内存）会返回 AXCL_ERR_COMM_UNSUPPORT，除非两端的 pitch 都等于 `width`，或 `height` 为 1。请改用 [axclrtMallocHost](#axclrtMallocHost) 分配的内存，它在所有设备上都可用。
 - 行很短、行数很多时，复制速度低于相同数据量的一次连续复制。条件允许时，请合并连续的行。
-- 与 CANN 不同，除 `height` 不超过 UINT32_MAX 外，`width` 和 `height` 没有其他固定上限。
+- 除 `height` 不超过 UINT32_MAX 外，`width` 和 `height` 没有其他固定上限。
 
 #### 2.20.5. 示例
 
@@ -861,9 +869,9 @@ AXCL_EXPORT axclError axclrtMemcpy2dAsync(void *dstPtr, size_t dpitch, const voi
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| dstPtr | out | 目标矩形第一行的地址，其含义由 `kind` 决定。 |
+| dstPtr | out | 目标矩形第一行的地址，其含义由 `kind` 决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | dpitch | in | 目标内存中相邻两行起始地址之间的字节数，不能小于 `width`。 |
-| srcPtr | in | 源矩形第一行的地址，其含义由 `kind` 决定。 |
+| srcPtr | in | 源矩形第一行的地址，其含义由 `kind` 决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | spitch | in | 源内存中相邻两行起始地址之间的字节数，不能小于 `width`。 |
 | width | in | 每行复制的字节数，必须大于 0。 |
 | height | in | 复制的行数，必须大于 0，且不超过 UINT32_MAX。 |
@@ -879,7 +887,7 @@ AXCL_EXPORT axclError axclrtMemcpy2dAsync(void *dstPtr, size_t dpitch, const voi
 
 - 本函数为异步接口，成功返回只表示复制操作已提交，不表示复制已经完成。复制执行时产生的错误由 `stream` 上的下一次 [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream) 返回。例如，在 [axclrtMemcpy2d](#axclrtMemcpy2d) 返回 AXCL_ERR_COMM_UNSUPPORT 的情况下，本函数仍会成功提交复制，同步时返回 AXCL_ERR_COMM_UNSUPPORT。
 - 支持的复制方向和内存要求与 [axclrtMemcpy2d](#axclrtMemcpy2d) 相同，区别是设备端范围必须属于 `stream` 所关联的设备。
-- 与 CANN 不同，即使 Host 内存是 malloc 分配的普通内存，本函数也在提交后返回。同步 `stream` 之前，两端内存必须保持有效，CPU 不能访问 Host 端跨度内的任何部分，包括 padding。
+- 即使 Host 内存是 malloc 分配的普通内存，本函数也在提交后返回。同步 `stream` 之前，两端内存必须保持有效，CPU 不能访问 Host 端跨度内的任何部分，包括 padding。
 - 复制操作与 `stream` 上的其他任务按提交顺序执行。
 
 #### 2.21.5. 示例
@@ -937,8 +945,8 @@ AXCL_EXPORT axclError axclrtMemcpyAsync(void *dstPtr, const void *srcPtr, size_t
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| dstPtr | in | 目标地址，其含义由 `kind` 决定。 |
-| srcPtr | in | 源地址，其含义由 `kind` 决定。 |
+| dstPtr | in | 目标地址，其含义由 `kind` 决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
+| srcPtr | in | 源地址，其含义由 `kind` 决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | count | in | 要复制的字节数，必须大于 0。 |
 | kind | in | 复制方向及地址类型。[AXCL_MEMCPY_DEVICE_TO_DEVICE](reference/enum.md#AXCL_MEMCPY_DEVICE_TO_DEVICE) 支持同一设备内和不同设备之间的复制。 |
 | stream | in | 接收复制操作的 Stream。不能为 NULL。 |
@@ -956,6 +964,7 @@ AXCL_EXPORT axclError axclrtMemcpyAsync(void *dstPtr, const void *srcPtr, size_t
 - 复制操作与 `stream` 上的其他任务（包括 Host-to-Host 复制）按提交顺序执行。
 - 所有设备内存必须属于 `stream` 所关联的设备；不同设备之间的 Device-to-Device 复制除外，此时 `stream` 所关联的设备必须拥有源内存或目标内存之一，并且必须已通过 [axclrtDeviceEnablePeerAccess](device_api.md#axclrtDeviceEnablePeerAccess) 启用该设备到另一设备的 Peer Access。源、目标内存范围在复制完成前必须保持有效。
 - 仅当两个设备位于同一卡上时，才支持不同设备之间的 Device-to-Device 复制；位于不同卡上的设备之间的复制会失败，即使已启用 Peer Access。
+- 设备与非 [axclrtMallocHost](#axclrtMallocHost) 分配的 Host 内存之间的大块复制会在内部分段传输，使同时锁定的 Host 内存量有上限。请在一次调用中传入完整长度。复制失败时，目标范围的内容未定义。
 
 #### 2.22.5. 示例
 
@@ -986,8 +995,8 @@ AXCL_EXPORT axclError axclrtMemcpyBatch(void **dsts, void **srcs, size_t *sizes,
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| dsts | out | 长度为 `numBatches` 的目标地址数组，每一项的含义由 `attrs` 中对应的声明决定。 |
-| srcs | in | 长度为 `numBatches` 的源地址数组，每一项的含义由 `attrs` 中对应的声明决定。 |
+| dsts | out | 长度为 `numBatches` 的目标地址数组，每一项的含义由 `attrs` 中对应的声明决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
+| srcs | in | 长度为 `numBatches` 的源地址数组，每一项的含义由 `attrs` 中对应的声明决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | sizes | in | 长度为 `numBatches` 的字节数数组，某一项为 0 表示完全跳过该段。 |
 | numBatches | in | 分段数，取值范围 1 ~ 256。 |
 | attrs | in | 长度为 `numAttrs` 的内存位置声明数组。 |
@@ -1040,8 +1049,8 @@ AXCL_EXPORT axclError axclrtMemcpyBatchAsync(void **dsts, void **srcs, size_t *s
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| dsts | out | 长度为 `numBatches` 的目标地址数组，每一项的含义由 `attrs` 中对应的声明决定。 |
-| srcs | in | 长度为 `numBatches` 的源地址数组，每一项的含义由 `attrs` 中对应的声明决定。 |
+| dsts | out | 长度为 `numBatches` 的目标地址数组，每一项的含义由 `attrs` 中对应的声明决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
+| srcs | in | 长度为 `numBatches` 的源地址数组，每一项的含义由 `attrs` 中对应的声明决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | sizes | in | 长度为 `numBatches` 的字节数数组，某一项为 0 表示完全跳过该段。 |
 | numBatches | in | 分段数，取值范围 1 ~ 256。 |
 | attrs | in | 长度为 `numAttrs` 的内存位置声明数组。 |
@@ -1091,7 +1100,7 @@ AXCL_EXPORT axclError axclrtMemset(void *devPtr, uint8_t value, size_t count);
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| devPtr | in | 开始写入的设备内存地址。 |
+| devPtr | in | 开始写入的设备内存地址（基地址或块内偏移地址）。 |
 | value | in | 要写入的字节值。 |
 | count | in | 要设置的字节数，至少为 1，且范围必须位于同一块已分配的 Device 内存内。 |
 
@@ -1127,7 +1136,7 @@ AXCL_EXPORT axclError axclrtMemsetAsync(void *devPtr, uint8_t value, size_t coun
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| devPtr | in | 开始写入的设备内存地址。 |
+| devPtr | in | 开始写入的设备内存地址（基地址或块内偏移地址）。 |
 | value | in | 要写入的字节值。 |
 | count | in | 要设置的字节数，至少为 1，且范围必须位于同一块已分配的 Device 内存内。 |
 | stream | in | 接收该操作的 Stream。 |
@@ -1166,7 +1175,7 @@ AXCL_EXPORT axclError axclrtPointerGetAttributes(const void *ptr, axclrtPtrAttri
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| ptr | in | 内存分配的起始地址或内部任意字节的地址。不能为 NULL。 |
+| ptr | in | 待查询的内存地址（Host 虚拟地址，或设备内存基地址/块内偏移地址）。不能为 NULL。 |
 | attributes | out | 用于返回指针属性。不能为 NULL。 |
 
 #### 2.27.3. 返回值
@@ -1176,6 +1185,6 @@ AXCL_EXPORT axclError axclrtPointerGetAttributes(const void *ptr, axclrtPtrAttri
 
 #### 2.27.4. 说明
 
-- 运行时会记录当前进程中通过 [axclrtMalloc](#axclrtMalloc)、[axclrtMallocCached](#axclrtMallocCached) 和 [axclrtMallocHost](#axclrtMallocHost) 创建的内存分配，以及通过 [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 和 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 创建的设备内存句柄。
+- 运行时会记录当前进程中通过 [axclrtMalloc](#axclrtMalloc)、[axclrtMallocCached](#axclrtMallocCached) 和 [axclrtMallocHost](#axclrtMallocHost) 创建的内存分配，以及通过 [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) 和 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 创建的设备内存地址。
 - 对于已记录的内存，本函数返回其 Host 或设备位置类型。设备内存的位置 ID 为拥有该内存的设备的虚拟设备 ID；Host 内存的位置 ID 为 `-1`。[axclrtMallocCached](#axclrtMallocCached) 分配的内存，以及通过 [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) 从此类内存导入的内存，还会设置 [AXCL_POINTER_ATTRIBUTE_FLAG_CACHED](reference/enum.md#AXCL_POINTER_ATTRIBUTE_FLAG_CACHED) 标志。
 - 如果 `ptr` 不在任何已跟踪的内存分配内，本函数仍返回 [AXCL_SUCC](reference/enum.md#AXCL_SUCC)，同时将位置类型设置为 [AXCL_MEM_LOCATION_TYPE_UNREGISTERED](reference/enum.md#AXCL_MEM_LOCATION_TYPE_UNREGISTERED)、位置 ID 设置为 `-1`，并将 `flags` 设置为 `0`。

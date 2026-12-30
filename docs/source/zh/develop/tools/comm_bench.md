@@ -1,279 +1,90 @@
 # 通信测试
 
-`axcl_comm_bench` 是运行在主控侧的 AXCL 通信测试工具，用于验证主控与设备之间的链路是否连通，并测量 AXCL Runtime 层的数据搬运带宽。
+`axcl_comm_bench` 是运行在主控侧的 AXCL 通信基准测试与链路健康诊断工具，可自动识别主控上的物理加速卡、芯片数量以及同卡可达的 C2C 互联路径（支持单芯卡、单卡多芯及多卡混插环境），检查完整 PCIe 链路（Endpoint → Switch → Root Port）状态与 AER 误码增量，并评估 AXCL Runtime 层的数据面带宽、控制面时延与数据完整性。
 
-工具基于 [axclInit](../c/system_api.md#axclInit)、[axclrtSetDevice](../c/device_api.md#axclrtSetDevice)、[axclrtMalloc](../c/memory_api.md#axclrtMalloc)、[axclrtMemcpy](../c/memory_api.md#axclrtMemcpy) 等公开接口实现，测得的是应用可见的端到端带宽，而非驱动或 PCIe 裸链路带宽。
+工具基于 [axclInit](../c/system_api.md#axclInit)、[axclrtSetDevice](../c/device_api.md#axclrtSetDevice)、[axclrtMalloc](../c/memory_api.md#axclrtMalloc)、[axclrtMemcpy](../c/memory_api.md#axclrtMemcpy)、[axclrtMemcpyAsync](../c/memory_api.md#axclrtMemcpyAsync)、[axclrtMemcpy2d](../c/memory_api.md#axclrtMemcpy2d)、[axclrtMemcpyBatch](../c/memory_api.md#axclrtMemcpyBatch)、[axclrtEventElapsedTime](../c/event_api.md#axclrtEventElapsedTime) 与 [axclrtDeviceCanAccessPeer](../c/device_api.md#axclrtDeviceCanAccessPeer) 实现，测得的是应用可见的端到端性能及异步流 Device Event 设备侧耗时，而非驱动或 PCIe 裸链路带宽。
 
-典型使用场景：
+```{note}
+- AXHELIX 跨设备拷贝**仅支持同卡芯片间 C2C 互联（`path=c2c`），不支持跨卡 / PCIe P2P**。工具会自动探测每张物理卡内的可达 C2C 路径，并对所有可达路径测试 Write（Push）、Read（Pull）与双向聚合带宽；单芯卡或通过 `-d` 指定单设备运行时，会自动跳过多芯并发与 C2C 测试，不会报 `FAIL`。
+- `-d` 使用当前进程可见的逻辑设备编号（从 `0` 开始，受 `AXCL_VISIBLE_DEVICES` 影响）；`-c` 使用物理卡号（与 `axcl-smi` 输出中的 `Card` 一致）。
+```
 
-- 新板卡上电或驱动升级后，快速确认主控与设备之间的通信链路可用。
-- 评估不同传输方向、不同数据块大小和并发线程数下的带宽表现。
-- 对比 [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) 与标准库 `malloc` 两种主控内存分配方式对传输性能的影响。
-- 定位性能问题时，产出可归档、可比对的报告文件。
+## 1. 命令与测试项
 
-## 1. 测试项
-
-| 测试项 | 说明 |
+| 命令 | 说明 |
 | --- | --- |
-| `connect` | 连通性检查。依次验证会话建立、内存分配、H2D、D2H、D2D 拷贝和消息回环。 |
-| `bandwidth --htod` | 主控到设备（Host to Device）单线程带宽。 |
-| `bandwidth --dtoh` | 设备到主控（Device to Host）单线程带宽。 |
-| `bandwidth --dtod` | 同卡跨设备 C2C 带宽；显式 `--device` 测设备内部拷贝。 |
-| `bandwidth --h2h` | 主控内部（Host to Host）拷贝带宽，用作对照基线。 |
-| `sweep` | 多线程并发扫描，覆盖 H2D / D2H / D2D 三个方向。 |
-| `message` | 内部消息通道回环时延与带宽。 |
-| `compare` | H2D→D2H 数据回环校验。对源数据和回读数据执行 `memcmp`。 |
+| *(默认 / 无子命令)* | 自动发现全部可见设备与同卡可达 C2C 拓扑，依次执行 `diagnosis`、`bandwidth` 与 `message`，并汇总输出同一份报告。 |
+| `diagnosis` | 快速健康诊断：PCIe 链路与降级检查、设备基础拷贝、非对齐尺寸数据回环校验（`4099 B / 262151 B / 4194311 B` 逐字节比对）、同卡 C2C 4 KB 读写握手、控制面消息往返时延（`message`）及全链路 AER 误码增量检查。 |
+| `bandwidth` | 数据面带宽测试：1D H2D/D2H（同步及 2-Stream 异步 / Device Event）、2D Strided DMA、64 段 Batch DMA、Host↔Device 双向全双工、片内 D2D、多芯片并发聚合，以及同卡可达 C2C（Write / Read / 双向）；支持通过 `--only` 指定子项。 |
+| `message` | 控制面消息通道回环时延测试（`32 / 64 / 256 / 512 B`，各采样 500 次，输出 `Avg / P50 / P99 μs`）及回显内容校验。 |
 
-各测试项的数据规格：
+数据块尺寸预设（`--mode`）与自定义尺寸（`--sizes`）：
 
-| 测试项 | 数据块大小 | 线程数 | 重复次数 |
+| 模式 | 单设备 Host / 片内 / 2D / Batch / 全双工 | 同卡 C2C / 多芯并发 | 适用场景 |
 | --- | --- | --- | --- |
-| `bandwidth --htod` / `--dtoh` / `--dtod --device ID` | 1 KiB、16 KiB、64 KiB、128 KiB、1 MiB、16 MiB、64 MiB、128 MiB | 1 | 1 次预热 + 3 次计时 |
-| `bandwidth --h2h` | 同上 | 1 | 1 次预热 + 10 次计时 |
-| `sweep` | 1 KiB、16 KiB、64 KiB、128 KiB、1 MiB、16 MiB、64 MiB、128 MiB | 1、2、4、8 | 每组合 1 次 |
-| `message` | 32 B、64 B、256 B、512 B | 1 | 1 次预热 + 1000 次回环 |
-| `compare` | 1–100 KiB、100 KiB–1 MiB、1–10 MiB、10–100 MiB（数据块大小和源数据均随机） | 1 | 每档 1 次 H2D + 1 次 D2H + `memcmp` |
+| `quick` | `4 KB`, `4 MB`, `128 MB`（3 档） | 同左 3 档 | 上电、升级后的快速冒烟与链路体检 |
+| `standard`（默认） | `1/16/64/128 KB`, `1/16/64/128 MB`（8 档） | 同左 8 档 | 常规版本验收与基线对比 |
+| `shmoo` | 2 倍步进 `4 KB .. 256 MB`（单芯可用 CMM `< 640 MB` 时自动封顶 `128 MB`） | `4 KB .. 128 MB` | 带宽饱和拐点与 `pageable` 性能精细分析 |
+| `--sizes <list>` | 用户自定义列表（如 `4K,256K,4M,128M`，单块上限 `1 GB`） | 同指定列表 | 定点复现与专项压测 |
 
-```{note}
-`bandwidth --h2h` 走的是主控 CPU 的 `memcpy`，不经过 PCIe DMA，仅用于给出主控侧内存拷贝的参考基线。该项不包含在全自动流程中，需要显式指定，且固定输出源端和目的端分配方式的四种组合（含同种分配方式的基线），共四段表格。
-```
+## 2. 选项说明
 
-```{note}
-`message` 使用内部消息回环接口（非公开 API），单次负载小于 1 KiB，走消息通道而不是 DMA 通道，用于评估小包往返时延。设备或固件不支持时该项输出 `SKIP`。
-```
-
-## 2. 用法
-
-```text
-axcl_comm_bench [--device <id>] [--out-dir <dir>] [--config <json>]
-                [--host-alloc malloc-host,glibc]
-axcl_comm_bench bandwidth [htod|dtoh|dtod|--htod|--dtoh|--h2h|--dtod] [--device <id>] [--out-dir <dir>]
-                [--config <json>] [--host-alloc malloc-host,glibc]
-axcl_comm_bench bandwidth --dtod --src-device <id> --dst-device <id> [--out-dir <dir>]
-                          [--config <json>]
-axcl_comm_bench sweep    [--device <id>] [--out-dir <dir>] [--config <json>]
-axcl_comm_bench connect  [--device <id>] [--out-dir <dir>] [--config <json>]
-axcl_comm_bench message  [--device <id>] [--out-dir <dir>] [--config <json>]
-axcl_comm_bench compare  [--device <id>] [--out-dir <dir>] [--config <json>]
-                [--host-alloc malloc-host,glibc]
-```
+支持 `--opt val` 与 `--opt=val` 两种写法：
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `-d` / `--device` | bandwidth: 全部；其他: 0 | 指定逻辑设备号（受 AXCL_VISIBLE_DEVICES 影响），取值范围 [0, 可见设备数 - 1]；bandwidth 未指定设备时遍历全部可见设备，D2D 按卡分组；H2H 使用设备 0。 |
-| `--src-device` / `--dst-device` | - | 仅指定一个跨设备 D2D 方向，必须同时提供。 |
-| `-o`、`--out-dir` | `./axcl_comm_bench_out` | 报告输出目录，不存在时自动创建。 |
-| `-c`、`--config` | 空 | 传给 [axclInit](../c/system_api.md#axclInit) 的 JSON 配置文件路径。 |
-| `--host-alloc` | `malloc-host` (bandwidth); `malloc-host,glibc` (full auto / compare) | 主控内存分配方式，支持逗号分隔组合：`malloc-host` 使用 [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost)，`glibc` 使用标准库 `malloc`，`both` 表示两者都测。对全自动流程和 `bandwidth` 的 H2D / D2H 环节以及 `compare` 生效，`sweep`、`connect`、`message`、`--h2h` 和 `--dtod` 不受该参数影响。 |
-| `-h`、`--help` | -- | 打印用法并退出。仅作为第一个参数时识别。 |
+| `-c, --card <card_id>` | 全部卡 | 仅测试指定物理卡及其卡内芯片与 C2C；与 `-d` 互斥（混用返回 `2`）。 |
+| `-d, --device <dev_id>` | 全部可见设备 | 仅测试指定逻辑设备（自动跳过 C2C 与多芯并发）；与 `-c` 互斥（混用返回 `2`）。 |
+| `--mode <mode>` | `standard` | 预设尺寸档位：`quick` / `standard` / `shmoo`；与 `--sizes` 互斥（混用返回 `2`）。 |
+| `--sizes <list>` | - | 逗号分隔的自定义尺寸（支持 `B/K/KB/M/MB/G/GB`，单块上限 `1 GB`）；与 `--mode` 互斥。 |
+| `--memory <type>` | 1D 同步与诊断回环 `both`，其余 `pinned` | Host 内存类型：`pinned`（由 [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) 分配的锁页内存）、`pageable`（4 KB 页对齐的普通可分页内存）或 `both`。其中异步流在默认及 `both` 模式下使用 `pinned`，仅在显式指定 `pageable` 时切为可分页内存。 |
+| `--only <list>` | 全部项 | 仅在 `bandwidth` 子命令下有效，逗号组合：`h2d,d2h,2d,batch,bidir,intra,concurrent,c2c`。 |
+| `-o, --out-dir <dir>` | `/tmp/axcl_comm_bench/<YYYYMMDD_HHMMSS>-<4hex>/` | 报告输出目录；使用默认路径时自动更新 `/tmp/axcl_comm_bench/latest` 软链接指向最新一次报告。 |
+| `--config <json>` | 空 | 传给 [axclInit](../c/system_api.md#axclInit) 的 JSON 配置文件路径。 |
+| `-h, --help` | - | 打印帮助信息并退出（位于命令行任意位置均生效，返回 `0`）。 |
 
-```{note}
-`--htod`、`--dtoh`、`--h2h`、`--dtod` 是 `bandwidth` 子命令的方向选项，不能用于全自动流程；`bandwidth` 未指定方向时执行 H2D、D2H、D2D。
-```
-
-## bandwidth 默认行为
-
-`axcl_comm_bench bandwidth` 默认按 H2D → D2H → D2D 顺序执行，不包含 H2H、sweep、message 或 compare。未指定 `--device` 时，H2D/D2H 逐设备串行覆盖所有可见设备，D2D 测各卡内全部有向设备对。指定 `--device N` 时，H2D/D2H 仅测该设备，D2D 测该设备内部拷贝。
-
-~~~bash
-axcl_comm_bench bandwidth
-axcl_comm_bench bandwidth htod
-axcl_comm_bench bandwidth dtoh
-axcl_comm_bench bandwidth dtod
-axcl_comm_bench bandwidth --device 0
-axcl_comm_bench bandwidth htod --host-alloc both
-~~~
-
-`htod/dtoh/dtod` 与原来的 `--htod/--dtoh/--dtod` 等价，也可组合。bandwidth 的 Host 内存默认只测 `axclrtMallocHost`，可通过 `--host-alloc glibc` 或 `both` 切换。每个设备的结果记录卡号和源/目的设备 ID，未知卡号显示 unknown，不阻止 H2D/D2H 测试。八档数据量不变。直接执行 `axcl_comm_bench` 的全自动流程保持不变。
-
-## 跨设备 D2D（C2C）
-
-仅 `bandwidth --dtod` 在未提供设备参数时，按 `AXCL_DEVICE_ATTR_CARD_ID` 将所有可见设备分组，每卡串行测量全部 `N × (N − 1)` 个有向组合，不包含自身或跨卡组合。设备 ID 可以不连续；每卡 8 个设备时测 56 个方向。无子命令的全自动流程和 `sweep` 仍执行原来的单设备测试。
-
-~~~bash
-# 所有卡内的全部有向设备对。
-axcl_comm_bench bandwidth --dtod
-
-# 单个同卡方向；两个参数必须同时提供，不能与 --device 或其他方向选项混用。
-axcl_comm_bench bandwidth --dtod --src-device 0 --dst-device 1
-
-# 保留原来的单设备内部拷贝。
-axcl_comm_bench bandwidth --dtod --device 0
-~~~
-
-源、目的设备必须不同；指定跨卡或越界设备返回 `2`，测试前退出。卡归属未知的设备在自动模式记为 `SKIP_UNSUPPORTED`，拓扑查询失败记为 `FAIL`；其余已知卡继续测试。仅一个可见设备的卡和不支持 C2C 的设备对记为 `SKIP_UNSUPPORTED`。
-
-跨设备 D2D 使用八档：1/16/64/128 KiB、1/16/64/128 MiB。每个设备对两端各分配 128 MiB Device 缓冲区，并在 Host 分配两块 128 MiB 校验缓冲区，所有档位复用；分配失败时该设备对各档记录 `FAIL`，其他设备对继续执行，不静默缩小数据量。
-
-当前 Context 固定在源设备，调用现有访问控制和同步 `axclrtMemcpy` 接口，经 C2C 拷贝，不通过 Host 中转。每档预热后自适应确定重复次数，以每轮约 200 ms 为目标，每轮上限 100000 次，正式测 3 轮。只计同步拷贝调用时间，带宽为总拷贝字节数除以总耗时，延迟为平均单次调用时间；分配、初始化、校准和回读校验不计入。
-
-每档计时后回读目的设备并执行 `memcmp`；校验失败记录 `FAIL`，不输出有效带宽。单设备内部测试保留原来的计时方式，不新增校验。新增功能仅依赖现有 runtime API，不要求修改 runtime、worker 或通信阈值。
-
-CSV 在原有列末尾追加 `card_id,src_device,dst_device,path,repeats,verification`。`path=c2c` 表示跨设备测试，`intra_device` 表示单设备内部带宽测试；`repeats` 为跨设备正式测量三轮的总拷贝次数，校准次数不计入。控制台、`report.log`、`report.md` 按卡和数据量输出矩阵：自身为 `—`，未选中的反向组合为 `NOT_TESTED`，失败和跳过显示 `FAIL` / `SKIP`。
-
-## 3. 典型用法
-
-不带子命令时执行全自动流程，依次运行 `connect`、H2D、D2H、D2D、`sweep`、`message`。`bandwidth --h2h` 和 `compare` 不在其中，需要时请显式执行。
+## 3. 常用示例
 
 ```bash
-axcl_comm_bench --device 0
+# 全量自动探测并运行（单芯、多芯及多卡混插通用）
+axcl_comm_bench
+axcl_comm_bench --mode=quick
+
+# 快速健康诊断（整机或指定物理卡 0）
+axcl_comm_bench diagnosis
+axcl_comm_bench diagnosis -c 0
+
+# 指定单卡或单设备运行
+axcl_comm_bench -c 0 --mode=quick
+axcl_comm_bench -d 0 --memory=pinned --mode=shmoo
+
+# 仅测试同卡 C2C 与多芯并发聚合带宽
+axcl_comm_bench bandwidth --only=c2c,concurrent --mode=quick
+
+# 自定义数据块尺寸并指定输出目录
+axcl_comm_bench bandwidth --sizes=4K,256K,4M,64M -o ./bench_out
 ```
 
-单项运行：
+## 4. 报告文件与指标说明
 
-```bash
-# 仅做连通性检查
-axcl_comm_bench connect --device 0
+每次运行在输出目录中生成 3 个报告文件：
 
-# 只测主控到设备方向，且只用 axclrtMallocHost 分配主控内存
-axcl_comm_bench bandwidth --htod --device 0 --host-alloc malloc-host
-
-# 主控内部拷贝基线
-axcl_comm_bench bandwidth --h2h --device 0
-
-# 多线程并发扫描，报告输出到指定目录
-axcl_comm_bench sweep --device 0 --out-dir /tmp/bench-sweep
-
-# 小包消息回环
-axcl_comm_bench message --device 0
-
-# H2D→D2H 数据回环校验
-axcl_comm_bench compare --device 0
-```
-
-## 4. 输出说明
-
-工具在控制台实时输出结果，结束后在 `--out-dir` 下生成三个文件：
-
-| 文件 | 内容 |
+| 文件 | 说明 |
 | --- | --- |
-| `report.log` | 控制台输出的原文，便于直接查看。 |
-| `report.md` | Markdown 汇总结果，包含设备、拓扑、计时和校验字段，以及按卡分组的 D2D 矩阵。 |
-| `report.csv` | 逐行结构化数据，便于脚本处理和多次结果比对。 |
+| `report.log` | 控制台完整文本日志，包含 PCIe 链路拓扑审计、卡/C2C 拓扑、各档带宽/时延/P50/P99/CV%/效率及全链路 AER 误码增量。 |
+| `report.json` | 结构化 JSON 报告（`schema_version: 2`，含 `scope`、`cards`、`devices`、`pcie_aer_nodes`、`rows` 等字段），便于脚本与 CI 自动化解析。 |
+| `report.html` | 离线交互式 HTML 报告（无需联网即可在浏览器中直接打开），支持深色/浅色主题及 `GB/s` 与 `MB/s` 切换，包含 4 个视图（拓扑与健康诊断、带宽曲线、同卡 C2C 矩阵、原始数据明细），并支持一键导出 CSV。 |
 
-`report.csv` 的列定义：
+指标与校验口径：
 
-```text
-device,mode,direction,host_alloc,src_alloc,dst_alloc,size_bytes,size_label,threads,mean_MBps,latency_us,status,note,card_id,src_device,dst_device,path,repeats,verification
-```
+- **单位约定**：数据块大小按二进制 `1024` 换算（`1 KB = 1024 B`，`1 MB = 1024² B`）；带宽统一按国际十进制 **`1 GB/s = 1000 MB/s = 10⁹ B/s`** 计算。
+- **时延统计**：对 `≤ 4 KB` 的同步传输及 `32..512 B` 控制面 `message` 回环（各 500 次）执行逐次采样，输出 `Avg / P50 / P99 (μs)`；大于 `4 KB` 的数据块记录批量平均单次耗时 `Time/Op (μs)`。
+- **数据完整性校验**：主要数据面带宽测试（1D 同步与异步、2D 含行间 padding、Batch 含段间 gap、双向全双工、同卡 C2C）均在**计时窗口之外**对完整有效负载及间隙进行逐字节比对，既不影响测速结果，也能在发生静默数据损坏或越界写时立即判为 `FAIL`。
+- **同卡 C2C 矩阵状态**：矩阵单元格明确区分正常带宽数值、`N/A`（确认硬件不可达）、`SKIP`（硬件/固件不支持）与 `FAIL`（探测或传输失败）。
+- **PCIe AER 增量审计**：测试前后对链路沿线去重后的所有 PCIe 节点（Endpoint / Switch / Root Port）采样 AER 计数并计算本轮增量；若测试期间发生部分或全部节点后采样失败，工具不会误报为 `0`，而会在日志、JSON（`post_failed` / `aer_post_failed`）及 HTML 报告中以告警状态标明增量不可用。
 
-其中 `src_alloc` 和 `dst_alloc` 标识源端和目的端的内存来源：`malloc_host` 为 [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) 分配的主控内存，`glibc_malloc` 为标准库 `malloc` 分配的主控内存，`device` 为设备内存。据此可区分同一方向下不同分配方式的结果。
+## 5. 状态、退出码与注意事项
 
-### 4.1. 连通性检查输出
-
-```text
-AXCL Connectivity, device 0
-AXCL runtime  (no bandwidth)  threads=1
-
-  Check                      Status
-  session                      PASS
-  malloc                       PASS
-  memcpy H2D                   PASS
-  memcpy D2H                   PASS
-  memcpy D2D                   PASS
-  msg loopback                 PASS
-
-  overall: PASS
-```
-
-`overall` 仅由内存分配以及 H2D、D2H 拷贝的结果决定。D2D 和消息回环的结果仅供参考，不影响 `overall`；不支持时显示 `SKIP`。
-
-### 4.2. 带宽测试输出
-
-bandwidth 默认按设备、方向输出一张 axclrtMallocHost 结果表；指定 --host-alloc both 后增加标准库 malloc 对照表。
-
-```text
-Host to Device Bandwidth, device 0
-AXCL axclrtMemcpy  HOST_TO_DEVICE   threads=1  host_alloc=axclrtMallocHost
-
-  Transfer Size          Bandwidth (MB/s)
-  1.00 KiB                            xxx
-  16.00 KiB                           xxx
-  64.00 KiB                           xxx
-  128.00 KiB                          xxx
-  1.00 MiB                            xxx
-  16.00 MiB                           xxx
-  64.00 MiB                           xxx
-  128.00 MiB                          xxx
-
-  peak: xxx MB/s at 128.00 MiB  host_alloc=axclrtMallocHost
-```
-
-### 4.3. 并发扫描输出
-
-```text
-Concurrent Sweep, device 0
-AXCL axclrtMemcpy  H2D/D2H/D2D   threads={1,2,4,8}  host_alloc=axclrtMallocHost
-
-  Transfer Size    Threads     H2D (MB/s)     D2H (MB/s)     D2D (MB/s)
-  1.00 KiB               1            xxx            xxx            xxx
-  ...
-
-  peak H2D: xxx MB/s at 128.00 MiB threads=8
-  peak D2H: xxx MB/s at 128.00 MiB threads=8
-  peak D2D: xxx MB/s
-```
-
-对每个数据量档位，`sweep` 将数据量按线程数均分，各线程同时发起传输，统计到最后一个线程完成为止的耗时，因此结果反映的是并发聚合带宽。
-
-```{note}
-`sweep` 总是依次按 `axclrtMallocHost` 和标准库 `malloc` 两种主控内存分配方式各输出一段表格，不受 `--host-alloc` 控制。D2D 不涉及主控内存，仅在第一段实测，第二段直接复用该结果。
-```
-
-### 4.4. 消息回环输出
-
-```text
-AXCL Message Loopback (internal, not public API), device 0
-AXCL internal msg loopback  threads=1  count=1000
-
-  Transfer Size          Latency (us)     Bandwidth (MB/s)
-  32 B                            xxx                  xxx
-  64 B                            xxx                  xxx
-  256 B                           xxx                  xxx
-  512 B                           xxx                  xxx
-
-  peak: xxx MB/s at 512 B
-```
-
-`Latency (us)` 为 1000 次回环的平均单次往返时延。
-
-### 4.5. 数据校验输出
-
-```text
-Data Compare Loopback, device 0
-AXCL axclrtMemcpy  H2D -> D2H -> memcmp   random_sizes  host_alloc=axclrtMallocHost
-
-  Transfer Size          Compare
-  23616 B                         PASS
-  216751 B                        PASS
-  5856875 B                       PASS
-  15986800 B                      PASS
-
-  overall: PASS
-```
-
-每档随机生成长度和源数据，依次执行 H2D、D2H 拷贝并与源数据逐字节比对；使用默认 `--host-alloc` 时，分别按 `axclrtMallocHost` 和标准库 `malloc` 各输出一张表。
-
-## 5. 状态与返回值
-
-每行结果带有状态标识：
-
-| 状态 | 含义 |
-| --- | --- |
-| `PASS` | 该项执行成功，带宽或时延数据有效。 |
-| `FAIL` | 该项执行失败，如有相关信息，`note` 列会记录失败阶段和错误码。 |
-| `SKIP_UNSUPPORTED` | 当前设备或固件不支持该能力，控制台显示为 `SKIP`。 |
-
-```{note}
-`SKIP` 表示未测试，不等于 0 MB/s。比对报告时应把 `SKIP` 与 `FAIL`、低带宽区分开。
-```
-
-进程返回值：`0` 表示所有执行的测试项均未失败；`1` 表示存在失败的测试项，或初始化、设备选择失败；`2` 表示命令行参数错误。`connect` 中仅内存分配以及 H2D、D2H 拷贝计入失败。
-
-## 6. 注意事项
-
-- 带宽单位为 MB/s，按 1 MB = 10^6 字节换算，与报告中的 `MiB` 数据块标签不是同一进制。
-- 工具在运行期间会临时调低内核控制台日志级别（写入 `/proc/sys/kernel/printk`），避免内核打印干扰计时，运行结束时恢复原值。无权限时跳过该操作，不影响测试。如果工具被中断（例如按下 `Ctrl+C`），原值不会恢复，必要时请检查 `/proc/sys/kernel/printk` 并手动恢复。
-- 除未指定设备的 `bandwidth` 自动遍历所有可见设备（D2D 按卡分组）外，单次运行只针对一个设备；多卡场景需要按 `--device` 分别执行，并用 `--out-dir` 区分报告目录。
-- 128 MiB 档位需要在主控和设备侧各分配 128 MiB 内存；D2D 需要源和目的两块缓冲区，因此设备侧需要 256 MiB。compare 最高需要约 200 MiB 主控内存和 100 MiB 设备内存；H2H 需要 256 MiB 主控内存。跨设备 D2D 在两端设备各使用 128 MiB，并使用 256 MiB 主控内存进行校验。运行前请确认主控内存与设备 CMM 余量充足，设备 CMM 可用 [axcl-smi](smi.md) 查看。
-- 测试过程中设备上不宜运行其他高负载业务，否则带宽数据不具备可比性。
+- **用例状态**：`PASS`（通过）、`FAIL`（失败，`note` 字段记录失败阶段与错误码）、`SKIP_UNSUPPORTED`（当前硬件或固件不支持，不等价于 `0 MB/s`）。
+- **进程退出码**：`0` 表示无 `FAIL`；`1` 表示初始化、运行或用例存在 `FAIL`；`2` 表示命令行参数无效（例如 `-c` 与 `-d` 同时指定、`--mode` 与 `--sizes` 冲突，或在非 `bandwidth` 子命令下使用 `--only`）。
+- **内核日志与内存余量**：工具具备写权限时会在运行期间临时调低 `/proc/sys/kernel/printk` 以减少内核日志刷屏，并在正常退出或收到 `SIGINT`/`SIGTERM` 时自动恢复（无权限时自动跳过，不影响测试）。运行大块测试前建议先用 [axcl-smi](smi.md) 确认各芯片的可用 CMM 内存余量。

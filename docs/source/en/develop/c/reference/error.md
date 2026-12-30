@@ -55,7 +55,7 @@
 | <a id="AXCL_ERR_CPU_KERNEL_DECODE"></a>AXCL_ERR_CPU_KERNEL_DECODE | 0x80305C09 | -2144314359 | 0x80315C09 | -2144248823 | A CPU kernel response could not be decoded. |
 | <a id="AXCL_ERR_CPU_KERNEL_ENCODE"></a>AXCL_ERR_CPU_KERNEL_ENCODE | 0x80305C08 | -2144314360 | 0x80315C08 | -2144248824 | A CPU kernel request could not be encoded. |
 | <a id="AXCL_ERR_CPU_KERNEL_EXECUTE"></a>AXCL_ERR_CPU_KERNEL_EXECUTE | 0x80305C22 | -2144314334 | 0x80315C22 | -2144248798 | The kernel returned a nonzero value. Its original return value is written to the Device log. |
-| <a id="AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM"></a>AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM | 0x80305C03 | -2144314365 | 0x80315C03 | -2144248829 | An invalid CPU kernel parameter was passed: a bad handle, a count or size over its limit, a device memory handle that does not belong to the current Device, a NULL stream, or a library path outside the upload directory. |
+| <a id="AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM"></a>AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM | 0x80305C03 | -2144314365 | 0x80315C03 | -2144248829 | An invalid CPU kernel parameter was passed: a bad handle, a count or size over its limit, a Device memory address that does not belong to the current Device, a NULL stream, or a library path outside the upload directory. |
 | <a id="AXCL_ERR_CPU_KERNEL_INVALID_MODULE"></a>AXCL_ERR_CPU_KERNEL_INVALID_MODULE | 0x80305C21 | -2144314335 | 0x80315C21 | -2144248799 | The library cannot be used as a CPU kernel module: it could not be opened, it does not export the entry symbol, its ABI major version differs, or its kernel list is invalid. The Device log states which. |
 | <a id="AXCL_ERR_CPU_KERNEL_NOT_FOUND"></a>AXCL_ERR_CPU_KERNEL_NOT_FOUND | 0x80305C20 | -2144314336 | 0x80315C20 | -2144248800 | The library file or the kernel name does not exist, or the module a launch names is not loaded on the Device. |
 | <a id="AXCL_ERR_CPU_KERNEL_NO_MEMORY"></a>AXCL_ERR_CPU_KERNEL_NO_MEMORY | 0x80305C07 | -2144314361 | 0x80315C07 | -2144248825 | Not enough memory to carry out a CPU kernel operation. |
@@ -74,6 +74,7 @@
 | <a id="AXCL_ERR_CTRL_ILLEGAL_PARAM"></a>AXCL_ERR_CTRL_ILLEGAL_PARAM | 0x80305703 | -2144315645 | 0x80315703 | -2144250109 | An invalid parameter was passed. |
 | <a id="AXCL_ERR_CTRL_INTERRUPTED"></a>AXCL_ERR_CTRL_INTERRUPTED | 0x80305723 | -2144315613 | 0x80315723 | -2144250077 | The control operation was interrupted. |
 | <a id="AXCL_ERR_CTRL_IO"></a>AXCL_ERR_CTRL_IO | 0x80305722 | -2144315614 | 0x80315722 | -2144250078 | An I/O error occurred. |
+| <a id="AXCL_ERR_CTRL_NO_DEV"></a>AXCL_ERR_CTRL_NO_DEV | 0x80305724 | -2144315612 | 0x80315724 | -2144250076 | The target device does not exist. |
 | <a id="AXCL_ERR_CTRL_NO_MEMORY"></a>AXCL_ERR_CTRL_NO_MEMORY | 0x80305707 | -2144315641 | 0x80315707 | -2144250105 | Memory allocation failed. |
 | <a id="AXCL_ERR_CTRL_TIMEOUT"></a>AXCL_ERR_CTRL_TIMEOUT | 0x80305705 | -2144315643 | 0x80315705 | -2144250107 | The operation timed out. |
 | <a id="AXCL_ERR_CTRL_UNSUPPORT"></a>AXCL_ERR_CTRL_UNSUPPORT | 0x80305704 | -2144315644 | 0x80315704 | -2144250108 | The requested operation is not supported. |

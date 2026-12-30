@@ -40,7 +40,7 @@ axclError axclInit(const char *json);
 
 #### 2.1.3. Returns
 
-- `ret`: *int* — Success. Failure.
+- `ret`: *int* — Success. Failure. Returns AXCL_ERR_RT_UNSUPPORT if called from inside the device state callback.
 
 #### 2.1.4. Note
 
@@ -80,7 +80,7 @@ N/A
 
 #### 2.2.3. Returns
 
-- `ret`: *int* — Success. Failure.
+- `ret`: *int* — Success. Failure. Returns AXCL_ERR_RT_UNSUPPORT if called from inside the device state callback.
 
 #### 2.2.4. Note
 

@@ -55,7 +55,7 @@ cat /proc/ax_proc/pcie/host/help
 | `cardN/devN/{status,lifecycle,backend}` | `0444` | 查看单设备的运行状态、生命周期、固件等待及 DMA 后端类型 |
 | `cardN/devN/{irq,bar,atu,mcap}` | `0444` | 查看中断向量、BAR（Base Address Register）映射、出站 ATU（Address Translation Unit）及多芯片窗口能力 |
 | `cardN/devN/{handshake,keepalive}` | `0444` | 查看主从握手页与心跳保活状态 |
-| `cardN/devN/heartbeat_timeout` | `0640` | 开关心跳超时检测或设置超时展示参数 |
+| `cardN/devN/heartbeat_timeout` | `0640` | 开关心跳超时检测或设置超时窗口 |
 | `cardN/devN/log_level` | `0644` | 查看或调整传输驱动（`ax_pcieh_xfer`）日志级别 |
 | `cardN/devN/msg/{status,rings,ports,stats}` | `0444` | 查看消息通道状态、环形缓冲区水位、端口计数与收发及错误统计 |
 | `cardN/devN/hdma/{status,channels,queues,tasks,stats,windows}` | `0444` | 查看 HDMA 引擎状态、硬件通道、队列、在途任务、统计及窗口 |
@@ -111,7 +111,7 @@ dev_id  state         generation  io_blocked
 | 字段 | 含义 |
 | --- | --- |
 | `module` / `proc_abi` / `role` | 创建根节点的驱动模块名、proc 接口版本号及角色（主控侧为 `host`）。 |
-| `cards` / `card_id` | 已识别的板卡数量及板卡序号（按 C2C 连通关系分组）。 |
+| `cards` / `card_id` | 已识别的板卡数量及板卡序号（按 C2C 连通关系分组；有卡移除后其余在位卡保持原 `card_id`，卡号可能不连续）。 |
 | `devices` / `ready_devices` / `error_devices` | 总设备（芯片）数、已就绪设备数和处于异常/离线状态的设备数。若 `devices > ready_devices` 或 `error_devices > 0`，需下钻查看单设备状态。 |
 | `dev_id` | 驱动为单颗芯片分配的设备编号。 |
 | `domain` / `node_id` / `chip_idx` / `dma_own` | 驱动拓扑中的容错域编号（非 PCI domain）、拓扑节点编号、卡内芯片索引以及承担 DMA 传输的归属节点（DMA Owner）编号。 |
@@ -166,13 +166,20 @@ desc_pool_phys=0x43f0700000
 desc_pool_size=1048576
 
 # keepalive
-enabled=0
+enabled=1
 timeout_ms=3000
 interval_ms=1000
 max_missed=3
 missed=0
 timeout_count=0
 last_rx_jiffies=4382446082
+ack_count=128
+ping_raw_ns=123456789000
+ep_rx_raw_ns=987654321000
+ep_tx_raw_ns=987654336000
+ack_raw_ns=123456839000
+max_rtt_ns=85000
+max_ep_ns=20000
 ```
 
 ### 3.1 `status`、`lifecycle` 与 `backend` 字段
@@ -196,8 +203,10 @@ last_rx_jiffies=4382446082
 | `host_state` / `slave_state` | 主控侧与设备侧内部握手状态码（正常就绪时均为非零值）。 |
 | `slave_dev_id` / `slave_ctrl_id` | 设备侧上报的设备号与控制器编号；正常情况下 `slave_dev_id` 应与 `status` 中的 `dev_id` 一致。 |
 | `desc_pool_phys` / `desc_pool_size` | 设备侧 DMA 描述符池物理地址及大小（字节）。 |
-| `enabled` / `timeout_ms` / `interval_ms` / `max_missed` | 心跳超时检测开关（默认 `0` 关闭）、配置超时值、心跳间隔展示值及最大允许连续未收到心跳应答次数（`3`）。 |
-| `missed` / `timeout_count` / `last_rx_jiffies` | 当前连续未收到心跳应答次数、累计超时次数以及最近一次收到心跳应答时的内核时钟节拍。 |
+| `enabled` / `timeout_ms` / `interval_ms` / `max_missed` | 失联判定开关（默认 `1`）、超时窗口、探测周期和连续失败阈值（默认 3 次）。 |
+| `missed` / `timeout_count` / `last_rx_jiffies` | 连续失败次数、累计失败次数、最近一次有效 ACK 的内核时钟节拍。 |
+| `ack_count` / `max_rtt_ns` / `max_ep_ns` | 成功次数、Host 往返和 EP 处理耗时的峰值（纳秒）。 |
+| `ping_raw_ns` / `ep_rx_raw_ns` / `ep_tx_raw_ns` / `ack_raw_ns` | 最近一次成功探测的原始单调时间戳（纳秒）：分别为 Host 发送探测、EP 中断接收、EP 发布应答及 Host 收到应答时刻（两端时钟独立，不可跨芯片相减）。 |
 
 握手异常速查：
 
@@ -448,8 +457,9 @@ echo "timeout 5000" | sudo tee /proc/ax_proc/pcie/host/card0/dev0/heartbeat_time
 
 使用前请注意以下当前行为约束：
 
-- 心跳超时检测**默认关闭**（`enabled=0`，`timeout_ms=3000`）。关闭状态下，心跳无应答既不会累加 `missed` / `timeout_count`，也不会将设备标记为 `heartbeat_lost`。
-- 开启超时检测后，驱动按内置周期每 `5000 ms` 探测一次（单次等待应答 `500 ms`），连续 `3` 次无应答即判定失联并标记 `heartbeat_lost`。当前版本中写入的 `timeout_ms` 仅作配置记录与展示，不改变上述内置判定周期；`keepalive` 中的 `interval_ms`（`1000`）同样为固定展示值。
+- PCIe Host 默认开启失联判定（`enabled=1`，`timeout_ms=3000`）。手动关闭（`enable 0`）时仍继续探测并统计失败，但不会因超时进入错误状态；重新开启时清零连续失败计数。
+- 心跳目标周期为 1000 ms，每次最多等待一个周期。开启后连续失败达到 `ceil(timeout_ms / interval_ms)` 次时标记 `heartbeat_lost`。调度延迟会影响实际判定时间。时间同步单独按 5000 ms 周期执行。
+- 最近一次成功探测的 Host 往返时间为 `ack_raw_ns - ping_raw_ns`，EP 中断到准备应答的耗时为 `ep_tx_raw_ns - ep_rx_raw_ns`（旧 EP 从线程开始处理时计时）。两端的时钟不能直接相减。
 - 若设备侧明确返回运行时错误，无论是否开启超时检测，设备都会被标记为 `peer_runtime_error`。
 
 ### 7.3 异常转储配置（`sysdump/*`）

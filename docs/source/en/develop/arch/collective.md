@@ -1,9 +1,9 @@
 # Collective Communication
 
 AXCCL (the AXCL collective communication library) provides stream-based collective communication
-for multi-device and multi-process workloads. Its interface follows NCCL/HCCL conventions, so it
-can back a PyTorch `ProcessGroup`. Collective calls are enqueued asynchronously to an
-`axclrtStream`; a return does not mean the operation has completed.
+for multi-device and multi-process workloads, and can back a PyTorch `ProcessGroup`.
+Collective calls are enqueued asynchronously to an `axclrtStream`; a return does not mean the
+operation has completed.
 
 This document introduces the AXCCL framework, execution model, and operator coverage.
 Per-function parameters, return values, and examples are in the [AXCCL API](../c/axccl_api.md).
@@ -61,7 +61,7 @@ axCclCommInitRootInfo(&comm, deviceId, &ri, worldSize, rank);
 - On Linux, AXCCL detects the process layout automatically: the single-process route is used
   when all ranks are in one process, and the multi-process route when each rank is in its own
   process. Other layouts fail.
-- [axCclCommInitRank](../c/axccl_api.md#axCclCommInitRank) is an NCCL-style alias of
+- [axCclCommInitRank](../c/axccl_api.md#axCclCommInitRank) is a convenience alias of
   [axCclCommInitRootInfo](../c/axccl_api.md#axCclCommInitRootInfo).
 - For the single-process multi-device case, [axCclCommInitAll](../c/axccl_api.md#axCclCommInitAll)
   creates one communicator per listed device at once. Activate every listed device with
@@ -105,8 +105,8 @@ from the last rank back to the first—must be online; otherwise ring setup fail
 ## 4. Calling Conventions
 
 **Every rank must issue the same operations in the same order**, with matching operation, data
-type, reduction operator, root, and count; this is the standard NCCL/HCCL collective contract.
-AXCCL compares the calls of all ranks on both routes and fails a mismatching call. On the
+type, reduction operator, root, and count. AXCCL compares the calls of all ranks on both
+routes and fails a mismatching call. On the
 multi-process route, and for bare calls on the single-process route after the ring is established,
 a mismatch also fails the domain. Before the ring is established, the pending operation is
 discarded for all ranks, including ranks whose calls already returned success.

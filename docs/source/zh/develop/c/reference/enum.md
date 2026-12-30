@@ -659,3 +659,55 @@ typedef enum axShmemSignalOp {
 | <a id="AX_SHMEM_SIGNAL_SET"></a>AX_SHMEM_SIGNAL_SET | 0 | 向目标 `sig[idx]` 写入 16 位 `sigValue`。 |
 
 <br>
+
+<a id="axclrtEngineStreamAccessMode"></a>
+
+## 23. axclrtEngineStreamAccessMode
+
+Engine Stream IO 缓冲区的访问方向。
+
+```c
+typedef enum axclrtEngineStreamAccessMode {
+    AXCL_ENGINE_STREAM_ACCESS_READ       = 1, /*!< Read-only input. */
+    AXCL_ENGINE_STREAM_ACCESS_WRITE      = 2, /*!< Write-only output. */
+    AXCL_ENGINE_STREAM_ACCESS_READ_WRITE = 3, /*!< In-place read and write. */
+} axclrtEngineStreamAccessMode;
+```
+
+### 23.1. 取值
+
+| 符号 | 值 | 说明 |
+|---|---|---|
+| <a id="AXCL_ENGINE_STREAM_ACCESS_READ"></a>AXCL_ENGINE_STREAM_ACCESS_READ | 1 | 只读输入。 |
+| <a id="AXCL_ENGINE_STREAM_ACCESS_WRITE"></a>AXCL_ENGINE_STREAM_ACCESS_WRITE | 2 | 只写输出。 |
+| <a id="AXCL_ENGINE_STREAM_ACCESS_READ_WRITE"></a>AXCL_ENGINE_STREAM_ACCESS_READ_WRITE | 3 | 原地读写。 |
+
+<br>
+
+<a id="axclrtEngineStreamMemType"></a>
+
+## 24. axclrtEngineStreamMemType
+
+Engine Stream IO 缓冲区的内存类型。
+
+```c
+typedef enum axclrtEngineStreamMemType {
+    AXCL_ENGINE_STREAM_MEM_AUTO            = 0, /*!< Resolve CACHED/UNCACHED automatically from the Device memory address on Host. */
+    AXCL_ENGINE_STREAM_MEM_HOST            = 1, /*!< Host virtual-only memory (CPU backend only). */
+    AXCL_ENGINE_STREAM_MEM_SHARED_UNCACHED = 2, /*!< Shared uncached memory with both VA and PA. */
+    AXCL_ENGINE_STREAM_MEM_SHARED_CACHED   = 3, /*!< Shared cached memory with both VA and PA. */
+    AXCL_ENGINE_STREAM_MEM_DEVICE_ONLY     = 4, /*!< Device-only memory (reserved; unsupported on NPU admission). */
+} axclrtEngineStreamMemType;
+```
+
+### 24.1. 取值
+
+| 符号 | 值 | 说明 |
+|---|---|---|
+| <a id="AXCL_ENGINE_STREAM_MEM_AUTO"></a>AXCL_ENGINE_STREAM_MEM_AUTO | 0 | 在 Host 侧根据设备内存地址自动解析 CACHED/UNCACHED。 |
+| <a id="AXCL_ENGINE_STREAM_MEM_HOST"></a>AXCL_ENGINE_STREAM_MEM_HOST | 1 | 仅 Host 虚拟内存（仅限 CPU 后端）。 |
+| <a id="AXCL_ENGINE_STREAM_MEM_SHARED_UNCACHED"></a>AXCL_ENGINE_STREAM_MEM_SHARED_UNCACHED | 2 | 同时具有 VA 和 PA 的共享非缓存内存。 |
+| <a id="AXCL_ENGINE_STREAM_MEM_SHARED_CACHED"></a>AXCL_ENGINE_STREAM_MEM_SHARED_CACHED | 3 | 同时具有 VA 和 PA 的共享缓存内存。 |
+| <a id="AXCL_ENGINE_STREAM_MEM_DEVICE_ONLY"></a>AXCL_ENGINE_STREAM_MEM_DEVICE_ONLY | 4 | 仅 Device 内存（保留；NPU 准入不支持）。 |
+
+<br>

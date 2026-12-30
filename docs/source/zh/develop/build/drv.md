@@ -84,7 +84,7 @@ make ARCH=arm64 \
 
 ```{note}
 - 相对路径形式的 `KERNEL_DIR` 以执行 `make` 的目录为基准解析。
-- 输出路径中的 `<kernel>` 从 `$(KERNEL_DIR)/include/config/kernel.release` 读取；该文件不存在时使用 `uname -r`。
+- 输出路径中的 `<kernel>` 从 `$(KERNEL_DIR)/include/config/kernel.release` 读取；该文件不存在或为空时，构建使用 `uname -r`，而 `clean` / `distclean` 会清理对应架构下所有内核版本的构建产物。
 - 也可以在 `axcl/drv/src/` 下的单个模块目录中执行 `make`。由于需要链接 `axcl/drv/build/out/` 下依赖模块的 `Module.symvers`，其依赖模块必须已针对相同的 `<arch>-<kernel>` 完成构建。例如，`ax_comm` 依赖 `ax_pcieh_core` 和 `ax_pcieh_xfer`。`distclean` 仅在 `axcl/drv/build` 和 `axcl/drv/src` 中可用。
 - 各模块目录到内核构建输出目录的相对层级不同（例如 `axcl/drv/src/comm` 比 `axcl/drv/src/pcie/host/core` 浅两层）。建议使用绝对 `KERNEL_DIR`，同一取值即可在任意模块目录下使用。
 ```

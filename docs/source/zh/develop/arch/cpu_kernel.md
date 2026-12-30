@@ -16,7 +16,7 @@ CPU Kernel 是 AXCL 提供的设备侧 CPU 计算能力：应用将纯 C ABI 的
 |---|---|---|---|
 | 模块句柄（`axclrtCpuKernelModule`） | Host | 指向已加载到某个 Device 上的一个 kernel `.so` 库，可包含 1 到 64 个 kernel | [axclrtCpuKernelLoadModule](../c/cpu_kernel_api.md#axclrtCpuKernelLoadModule)、[axclrtCpuKernelUnloadModule](../c/cpu_kernel_api.md#axclrtCpuKernelUnloadModule) |
 | Kernel 句柄（`axclrtCpuKernel`） | Host | 指向模块内某个具名 kernel，生命周期归属其模块 | [axclrtCpuKernelGet](../c/cpu_kernel_api.md#axclrtCpuKernelGet)、[axclrtCpuKernelGetInfo](../c/cpu_kernel_api.md#axclrtCpuKernelGetInfo) |
-| 张量描述（`axclrtCpuKernelTensor`） | Host → Device | 描述输入/输出张量的设备内存句柄、字节长度、数据类型和逻辑维度 | [axclrtCpuKernelTensor](../c/reference/struct.md#axclrtCpuKernelTensor) |
+| 张量描述（`axclrtCpuKernelTensor`） | Host → Device | 描述输入/输出张量的设备内存地址、字节长度、数据类型和逻辑维度 | [axclrtCpuKernelTensor](../c/reference/struct.md#axclrtCpuKernelTensor) |
 | 参数块（`params`） | Host → Device | 由 kernel 作者自定义的纯数据参数结构，发起执行时按字节复制并透传到 Device | [axclrtCpuKernelArgs](../c/reference/struct.md#axclrtCpuKernelArgs) |
 | 运行时服务（`axclCpuKernelServices`） | Device | 框架在调用 kernel 时注入的服务表，当前提供多核并行调度接口 `parallelFor` | `axcl_cpu_kernel.h` |
 
@@ -175,7 +175,7 @@ int run_example(int32_t device_id) {
 CPU Kernel 在设备 CPU 上直接解引用 `tensor.data`，因此传入 [axclrtCpuKernelTensor](../c/reference/struct.md#axclrtCpuKernelTensor) 的 `devPtr` 必须对应**当前目标 Device 上具有有效设备虚拟地址（VA）的设备内存**：
 
 - **支持**：通过 [axclrtMalloc](../c/memory_api.md#axclrtMalloc)、[axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) 分配的设备内存，以及通过 [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) 注册且带有有效设备 VA 的外部设备内存（例如绑定了 VA 的图像帧缓冲区）。
-- **不支持**：通过 [axclrtIpcMemImportByKey](../c/memory_api.md#axclrtIpcMemImportByKey) 跨进程导入的句柄。这类句柄仅有物理地址（PA）且设备 VA 为 `0`，传入 [axclrtLaunchCpuKernelAsync](../c/cpu_kernel_api.md#axclrtLaunchCpuKernelAsync) 会直接返回 [AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM](../c/reference/error.md#AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM)。
+- **不支持**：通过 [axclrtIpcMemImportByKey](../c/memory_api.md#axclrtIpcMemImportByKey) 跨进程导入的设备内存地址。这类地址仅有物理地址（PA）且设备 VA 为 `0`，传入 [axclrtLaunchCpuKernelAsync](../c/cpu_kernel_api.md#axclrtLaunchCpuKernelAsync) 会直接返回 [AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM](../c/reference/error.md#AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM)。
 - `devPtr` 与 `stream` 必须属于同一个 Device，且 `tensor.size` 不能为 `0`。
 
 <a id="cpu-kernel-cache"></a>
@@ -189,7 +189,7 @@ CPU Kernel 在设备 CPU 上直接解引用 `tensor.data`，因此传入 [axclrt
   - 输入张量：Device 在 `stream` 上调用 kernel `run()` 之前逐个自动执行 cache invalidate，确保设备 CPU 读到前序 NPU 或 DMA 写入的最新数据。
   - 输出张量：kernel `run()` 成功返回后，Device 在 `stream` 上逐个自动执行 cache flush，后续直接发起 D2H DMA 或交给硬件引擎读取时无需在 Host 侧额外调用 [axclrtMemFlush](../c/memory_api.md#axclrtMemFlush)。
   - 子切片对齐：若将单块 `axclrtMallocCached` 缓冲区切分为多个张量切片，请将切片偏移与长度按 64 字节 cache line 对齐，避免与并发读写的其他区域共享同一条 cache line。
-- **外部注册内存（[axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr)）**：句柄不携带缓存属性标记，框架不对其执行 cache 维护，一致性由外部内存持有方保证。
+- **外部注册内存（[axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr)）**：外部注册的设备内存地址不携带缓存属性标记，框架不对其执行 cache 维护，一致性由外部内存持有方保证。
 
 关于 Device 内存属性和 cache 维护的完整说明，请参见 [内存管理](memory.md)。
 
@@ -618,7 +618,7 @@ CPU Kernel 属于 `AXCL_CPU_KERNEL` 子模块（子模块 ID `0x5C`，见 [宏�
 |---|---|---|
 | [AXCL_ERR_CPU_KERNEL_NOT_FOUND](../c/reference/error.md#AXCL_ERR_CPU_KERNEL_NOT_FOUND) | Host 文件不存在/不可读；设备 `/opt/lib/` 下无对应内置库；模块中不存在指定名称的 kernel；或异步 Launch 到达设备前模块已被卸载（同步 Stream 时报 `0x80315C20`） | 检查 `path` 是否含 `'/'`（区分内置库与上传文件）；核对 kernel 名称拼写与 `axclCpuKernelGetApiV1` 声明是否一致；确保所有相关 Stream 同步后再卸载模块 |
 | [AXCL_ERR_CPU_KERNEL_INVALID_MODULE](../c/reference/error.md#AXCL_ERR_CPU_KERNEL_INVALID_MODULE) | `.so` 无法被设备 `dlopen`（如架构不匹配、缺少依赖库）；未导出 `axclCpuKernelGetApiV1`；ABI 主版本号不匹配；kernel 列表非法（超 64 个、重名、名称/版本超长、`run` 为空） | 用 `file` 和 `nm -D` 检查架构与导出符号，并查看设备日志获取具体失败原因 |
-| [AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM](../c/reference/error.md#AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM) | `stream` 为 `NULL` 或不属于该模块所在 Device；输入/输出张量个数与声明不符；`devPtr` 为 IPC 导入句柄（无 Device VA）或不属于 `stream` 所在 Device；`dimCount > 8`、`paramsSize > 16384` 或句柄无效 | 逐项核对 Stream 归属、张量个数、维度、参数大小以及设备内存来源 |
+| [AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM](../c/reference/error.md#AXCL_ERR_CPU_KERNEL_ILLEGAL_PARAM) | `stream` 为 `NULL` 或不属于该模块所在 Device；输入/输出张量个数与声明不符；`devPtr` 为 IPC 导入的设备内存地址（无 Device VA）或不属于 `stream` 所在 Device；`dimCount > 8`、`paramsSize > 16384` 或句柄无效 | 逐项核对 Stream 归属、张量个数、维度、参数大小以及设备内存来源 |
 | [AXCL_ERR_CPU_KERNEL_BUSY](../c/reference/error.md#AXCL_ERR_CPU_KERNEL_BUSY) | 释放最后一个模块引用时，设备上仍有未完成的该模块执行任务 | 对所有使用该模块的 Stream 执行 [axclrtSynchronizeStream](../c/stream_api.md#axclrtSynchronizeStream) 后重试卸载 |
 | [AXCL_ERR_CPU_KERNEL_EXECUTE](../c/reference/error.md#AXCL_ERR_CPU_KERNEL_EXECUTE) | kernel 的 `run()` 函数返回了非 `0` 值，或 cached 张量的 cache 维护失败 | 在同步 Stream 时捕获该错误（Device 上报值为 `0x80315C22`，请比对低 16 位 `(err & 0xFFFF) == (AXCL_ERR_CPU_KERNEL_EXECUTE & 0xFFFF)`），并通过设备日志检索 `kernel '<name>'` 查看原始返回值或 cache 维护错误 |
 

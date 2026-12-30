@@ -47,6 +47,7 @@
 - [axclrtEngineLoadFromFile](#axclrtEngineLoadFromFile)：从 Host 文件向当前设备的 Engine 加载离线模型。
 - [axclrtEngineLoadFromMem](#axclrtEngineLoadFromMem)：从 Device 内存向当前设备的 Engine 加载离线模型。
 - [axclrtEngineLoadFromHostMem](#axclrtEngineLoadFromHostMem)：从 Host 内存向当前设备的 Engine 加载离线模型。
+- [axclrtEngineRunAsync](#axclrtEngineRunAsync)：在有序 Runtime Stream 上异步提交模型推理，无需 Engine Context。
 - [axclrtEngineSetAffinity](#axclrtEngineSetAffinity)：设置已加载模型的 NPU 核亲和性掩码。
 - [axclrtEngineSetContextAffinity](#axclrtEngineSetContextAffinity)：设置指定 Engine Context 的亲和性；当前版本不支持此操作。
 - [axclrtEngineSetDynamicBatchSize](#axclrtEngineSetDynamicBatchSize)：在 IO 绑定对象中保存后续推理使用的动态 batch 大小。
@@ -241,7 +242,7 @@ AXCL_EXPORT axclError axclrtEngineExecute(uint64_t modelId, uint64_t contextId, 
 
 - 调用者必须为全部输入和输出绑定满足大小要求的有效缓冲区，并确保模型、Engine Context、IO 对象和 Device 缓冲区在本函数返回前始终有效。`io` 中的每个输入和输出都必须绑定到与默认 Stream 位于同一设备的 Device 内存，否则本函数失败，且不会发送请求。
 - Device 端产生的错误按原值返回，可用 [axclrtGetErrorString](other_api.md#axclrtGetErrorString) 解析。其他等待 Device 响应的同步 Engine 接口也按同样方式返回 Device 错误；异步 Engine 接口的 Device 执行错误通过 Stream 同步返回，具体行为见相应接口说明。
-- 通过 [axclrtMemMapDevAddr](memory_api.md#axclrtMemMapDevAddr) 登记的缓冲区，在通过 Host 对物理地址、登记范围和设备归属的检查后，可以绑定为输入或输出。登记句柄和底层内存必须保持有效，直到函数返回。迁移到 [axclrtEngineExecuteV2](#axclrtEngineExecuteV2) 或 [axclrtEngineExecuteAsyncV2](#axclrtEngineExecuteAsyncV2) 时，请使用 Runtime 分配或通过 IPC 导入的缓冲区。由于外部登记的缓冲区缓存属性未知，两个 V2 接口都会在 Host 侧拒绝这类句柄。
+- 通过 [axclrtMemMapDevAddr](memory_api.md#axclrtMemMapDevAddr) 登记的缓冲区，在通过 Host 对物理地址、登记范围和设备归属的检查后，可以绑定为输入或输出。登记和底层内存必须保持有效，直到函数返回。迁移到 [axclrtEngineExecuteV2](#axclrtEngineExecuteV2) 或 [axclrtEngineExecuteAsyncV2](#axclrtEngineExecuteAsyncV2) 时，请使用 Runtime 分配或通过 IPC 导入的缓冲区。由于外部登记的缓冲区缓存属性未知，两个 V2 接口都会在 Host 侧拒绝这类外部登记。
 
 <br>
 
@@ -308,7 +309,7 @@ AXCL_EXPORT axclError axclrtEngineExecuteAsyncV2(uint64_t modelId, uint64_t cont
 | modelId | in | 已加载的模型 ID。 |
 | contextId | in | 为 `modelId` 创建的 Engine Context ID。 |
 | group | in | Shape group 索引。必须为 0：只支持默认 shape group。 |
-| io | in | 调用者持有、包含 RT Token 的完整 IO 描述。不能为 NULL。 |
+| io | in | 调用者持有、包含设备内存地址的完整 IO 描述。不能为 NULL。 |
 | stream | in | 接收推理请求的 Stream。传入 NULL 时使用当前 Runtime Context 的默认 Stream。 |
 
 #### 2.8.3. 返回值
@@ -325,8 +326,8 @@ AXCL_EXPORT axclError axclrtEngineExecuteAsyncV2(uint64_t modelId, uint64_t cont
 - 例外：如果 Device 无法为该请求获取其 Context 或 Stream（例如资源不足），请求会被丢弃而不执行，后续同步也不会报告错误。
 - 同一 Stream 和同一 Engine Context 上的推理依次执行。在多个 Stream 上同时使用同一个 Engine Context 时，需要应用通过 Event 确定它们的先后顺序。
 - 在推理结束前，模型、Engine Context 和所有已绑定的 Device 缓冲区必须保持有效。等待超时不会取消推理。
-- IO 字段约定与 axclrtEngineExecuteV2 相同。Token 绑定在 Host 上一次性解析，包括设备和范围检查。调用者仍负责所有缓冲区的生命周期。
-- AX_ENGINE_IO_T 不携带 cache 属性。Runtime 从输出 Token 获取 cached 标志，Worker 据此选择 Native SHARED_CACHED 或 SHARED_UNCACHED。Native 校验输出地址和内存支持情况；没有 Device VA 的输出会被拒绝。Native 错误在同步时报告。RT 拥有的内存通过 RT 释放。
+- IO 字段约定与 axclrtEngineExecuteV2 相同。设备内存地址绑定在 Host 上一次性解析，包括设备和范围检查。调用者仍负责所有缓冲区的生命周期。
+- AX_ENGINE_IO_T 不携带 cache 属性。Runtime 从输出设备内存地址获取 cached 标志，Worker 据此选择 Native SHARED_CACHED 或 SHARED_UNCACHED。Native 校验输出地址和内存支持情况；没有 Device VA 的输出会被拒绝。Native 错误在同步时报告。RT 拥有的内存通过 RT 释放。
 - 需要配套的 Host Runtime 和支持聚合 IO 与输出 cache 属性的 Worker。
 - 本聚合入口将 ExecuteAsyncV2 原先的 axclrtEngineIO 参数替换为 AX_ENGINE_IO_T；早期 V2 入口的调用者必须重建并迁移其 IO 描述。
 - IO 描述在返回前已序列化，返回后可以复用或释放；Tensor 缓冲区必须保持有效。
@@ -368,7 +369,7 @@ AXCL_EXPORT axclError axclrtEngineExecuteV2(uint64_t modelId, uint64_t contextId
 
 #### 2.9.4. 说明
 
-不需要调用 CreateIO 或 SetBuffer。描述数组和 Device 缓冲区在返回前必须保持有效。缓冲区必须属于默认 Stream 所在的设备。本调用不分配、不复制 Tensor 数据，也不接管调用者的任何内存。每个缓冲区必须使用 phyAddr=0，并在 pVirAddr 中填写非空的 RT Token-VA。Host 根据 Token 解析地址、范围和设备归属。非零 phyAddr 和无效 Token 会被拒绝。支持 RT 分配和 IPC 导入的内存；axclrtMemMapDevAddr 生成的 Token 不受支持，因为其 cache 属性未知。没有 Device VA 的 Token 需要模型 / Engine 支持仅物理地址的 IO。当前不支持自定义 pStride/nStrideSize 和 pIoSetting，必须为 NULL/0。nSize 为正的 uint64 字节容量，包含所有 batch 的实际分配空间。内存操作和缓冲区生命周期仍使用 RT 句柄。Token-VA 和 Device VA 都不能在 Host 上解引用。RT 模型 / Context 句柄保持不变。该 Token 约定仅适用于 RT V2：不要把 Token 描述直接传给 Native Engine。axcl_test_rtengine 中的 axclrtEngineV2Test.* 用例提供了可运行示例和输出比对。可选的 DISABLED_LatencyComparison 用例在 C++ 中比较固定 IO 与重复绑定。
+不需要调用 CreateIO 或 SetBuffer。描述数组和 Device 缓冲区在返回前必须保持有效。缓冲区必须属于默认 Stream 所在的设备。本调用不分配、不复制 Tensor 数据，也不接管调用者的任何内存。每个缓冲区必须使用 phyAddr=0，并在 pVirAddr 中填写非空的设备内存地址（`devPtr`）。Host 根据该设备内存地址解析地址、范围和设备归属。非零 phyAddr 和无效设备内存地址会被拒绝。支持 RT 分配和 IPC 导入的内存；通过 axclrtMemMapDevAddr 注册的设备内存地址不受支持，因为其 cache 属性未知。没有 Device VA 的设备内存地址需要模型 / Engine 支持仅物理地址的 IO。当前不支持自定义 pStride/nStrideSize 和 pIoSetting，必须为 NULL/0。nSize 为正的 uint64 字节容量，包含所有 batch 的实际分配空间。请保留基地址用于内存释放和缓冲区生命周期管理。设备内存地址和 Device VA 都不能在 Host 上解引用。RT 模型 / Context 句柄保持不变。该描述符约定仅适用于 RT V2：不要把这些描述符直接传给 Native Engine。
 
 <br>
 
@@ -545,7 +546,7 @@ AXCL_EXPORT axclError axclrtEngineGetInputBufferByIndex(axclrtEngineIO io, uint3
 |---|---|---|
 | io | in | 有效的 IO 绑定句柄。 |
 | index | in | 输入索引，从 0 开始。必须小于输入数量。 |
-| dataBuffer | out | 成功时返回已保存的 Device 内存句柄。不能为 NULL。 |
+| dataBuffer | out | 成功时返回已保存的设备内存地址。不能为 NULL。 |
 | size | out | 成功时返回已保存的缓冲区大小，单位为字节。不能为 NULL。 |
 
 #### 2.15.3. 返回值
@@ -577,7 +578,7 @@ AXCL_EXPORT axclError axclrtEngineGetInputBufferByName(axclrtEngineIO io, const 
 |---|---|---|
 | io | in | 有效的 IO 绑定句柄。 |
 | name | in | 输入张量名称。不能为 NULL，且必须与 `io` 中的某个输入匹配。 |
-| dataBuffer | out | 成功时返回已保存的 Device 内存句柄。不能为 NULL。 |
+| dataBuffer | out | 成功时返回已保存的设备内存地址。不能为 NULL。 |
 | size | out | 成功时返回已保存的缓冲区大小，单位为字节。不能为 NULL。 |
 
 #### 2.16.3. 返回值
@@ -828,7 +829,7 @@ AXCL_EXPORT axclError axclrtEngineGetModelTypeFromMem(const void *model, uint64_
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| model | in | 保存模型数据的 Device 内存句柄。不能为 NULL。 |
+| model | in | 保存模型数据的设备内存地址。不能为 NULL。 |
 | modelSize | in | 模型数据大小，单位为字节，必须大于 0。 |
 | modelType | out | 成功时返回模型类型。不能为 NULL。 |
 
@@ -935,7 +936,7 @@ AXCL_EXPORT axclError axclrtEngineGetOutputBufferByIndex(axclrtEngineIO io, uint
 |---|---|---|
 | io | in | 有效的 IO 绑定句柄。 |
 | index | in | 输出索引，从 0 开始。必须小于输出数量。 |
-| dataBuffer | out | 成功时返回已保存的 Device 内存句柄。不能为 NULL。 |
+| dataBuffer | out | 成功时返回已保存的设备内存地址。不能为 NULL。 |
 | size | out | 成功时返回已保存的缓冲区大小，单位为字节。不能为 NULL。 |
 
 #### 2.29.3. 返回值
@@ -967,7 +968,7 @@ AXCL_EXPORT axclError axclrtEngineGetOutputBufferByName(axclrtEngineIO io, const
 |---|---|---|
 | io | in | 有效的 IO 绑定句柄。 |
 | name | in | 输出张量名称。不能为 NULL，且必须与 `io` 中的某个输出匹配。 |
-| dataBuffer | out | 成功时返回已保存的 Device 内存句柄。不能为 NULL。 |
+| dataBuffer | out | 成功时返回已保存的设备内存地址。不能为 NULL。 |
 | size | out | 成功时返回已保存的缓冲区大小，单位为字节。不能为 NULL。 |
 
 #### 2.30.3. 返回值
@@ -1223,7 +1224,7 @@ AXCL_EXPORT axclError axclrtEngineGetUsageFromMem(const void *model, uint64_t mo
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| model | in | 保存模型数据的 Device 内存句柄。不能为 NULL。 |
+| model | in | 保存模型数据的设备内存地址。不能为 NULL。 |
 | modelSize | in | 模型数据大小，单位为字节，必须大于 0。 |
 | sysSize | out | 成功时返回系统内存用量，单位为字节；当前实现返回 0。不能为 NULL。 |
 | cmmSize | out | 成功时返回 CMM 内存用量，单位为字节。不能为 NULL。 |
@@ -1372,7 +1373,7 @@ AXCL_EXPORT axclError axclrtEngineLoadFromMem(const void *model, uint64_t modelS
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| model | in | 保存模型数据的 Device 内存句柄。不能为 NULL。 |
+| model | in | 保存模型数据的设备内存地址。不能为 NULL。 |
 | modelSize | in | 模型数据大小，单位为字节，必须大于 0。 |
 | modelId | out | 成功时返回供后续 Engine 接口使用的模型 ID。不能为 NULL。 |
 
@@ -1501,7 +1502,7 @@ AXCL_EXPORT axclError axclrtEngineSetInputBufferByIndex(axclrtEngineIO io, uint3
 |---|---|---|
 | io | in | 有效的 IO 绑定句柄。 |
 | index | in | 输入索引，从 0 开始。必须小于输入数量。 |
-| dataBuffer | in | 待绑定的 Device 内存句柄。不能为 NULL。 |
+| dataBuffer | in | 待绑定的设备内存地址。不能为 NULL。 |
 | size | in | 绑定的缓冲区大小，单位为字节，必须大于 0。 |
 
 #### 2.48.3. 返回值
@@ -1533,7 +1534,7 @@ AXCL_EXPORT axclError axclrtEngineSetInputBufferByName(axclrtEngineIO io, const 
 |---|---|---|
 | io | in | 有效的 IO 绑定句柄。 |
 | name | in | 输入张量名称。不能为 NULL，且必须与 `io` 中的某个输入匹配。 |
-| dataBuffer | in | 待绑定的 Device 内存句柄。不能为 NULL。 |
+| dataBuffer | in | 待绑定的设备内存地址。不能为 NULL。 |
 | size | in | 绑定的缓冲区大小，单位为字节，必须大于 0。 |
 
 #### 2.49.3. 返回值
@@ -1565,7 +1566,7 @@ AXCL_EXPORT axclError axclrtEngineSetOutputBufferByIndex(axclrtEngineIO io, uint
 |---|---|---|
 | io | in | 有效的 IO 绑定句柄。 |
 | index | in | 输出索引，从 0 开始。必须小于输出数量。 |
-| dataBuffer | in | 待绑定的 Device 内存句柄。不能为 NULL。 |
+| dataBuffer | in | 待绑定的设备内存地址。不能为 NULL。 |
 | size | in | 绑定的缓冲区大小，单位为字节，必须大于 0。 |
 
 #### 2.50.3. 返回值
@@ -1597,7 +1598,7 @@ AXCL_EXPORT axclError axclrtEngineSetOutputBufferByName(axclrtEngineIO io, const
 |---|---|---|
 | io | in | 有效的 IO 绑定句柄。 |
 | name | in | 输出张量名称。不能为 NULL，且必须与 `io` 中的某个输出匹配。 |
-| dataBuffer | in | 待绑定的 Device 内存句柄。不能为 NULL。 |
+| dataBuffer | in | 待绑定的设备内存地址。不能为 NULL。 |
 | size | in | 绑定的缓冲区大小，单位为字节，必须大于 0。 |
 
 #### 2.51.3. 返回值
@@ -1674,3 +1675,44 @@ AXCL_EXPORT axclError axclrtEngineLoadFromHostMem(const void *model, uint64_t mo
 Worker 在 [axclrtEngineUnload](#axclrtEngineUnload) 中成功销毁模型句柄后才释放 Device 模型缓冲区。Engine V3 无法原地复用权重时仍可能拷贝。要求配套的 Host Runtime 和支持 Engine V3 的 AX8860 Device Worker。
 
 如果当前默认 Stream 正在等待某个 Runtime API 回调返回，不要在该回调中调用本接口。
+
+<br>
+
+<a id="axclrtEngineRunAsync"></a>
+
+### 2.54. axclrtEngineRunAsync
+
+在有序 Runtime Stream 上异步提交模型推理，无需 Engine Context。
+
+#### 2.54.1. 函数
+
+```c
+AXCL_EXPORT axclError axclrtEngineRunAsync(uint64_t modelId, const AX_ENGINE_IO_T *io, const axclrtEngineStreamRunOptions *options, axclrtStream stream);
+```
+
+#### 2.54.2. 参数
+
+| 名称 | 方向 | 说明 |
+|---|---|---|
+| modelId | in | 已加载的模型 ID。 |
+| io | in | 调用者持有的完整 IO 描述，包含设备内存地址（phyAddr=0）。不能为 NULL。 |
+| options | in | 可选的单次提交属性与 shape group 选项；传 NULL 使用默认值（group 0、输入 READ、输出 WRITE、内存属性由设备内存地址自动解析）。 |
+| stream | in | 由 [axclrtCreateStream](stream_api.md#axclrtCreateStream) 创建的显式 Runtime Stream，与 Worker 管理的 Native Engine Stream 一一绑定，用于协调顺序、同步和 Event。不能为 NULL。 |
+
+#### 2.54.3. 返回值
+
+- `AXCL_SUCC`：推理请求已异步提交。
+- 其他错误：本地参数或设备内存地址校验失败。
+
+#### 2.54.4. 说明
+
+- 不要在同一个 `stream` 上混用 [axclrtEngineRunAsync](#axclrtEngineRunAsync) 与旧的基于 Context 的调用（[axclrtEngineExecuteAsyncV2](#axclrtEngineExecuteAsyncV2)）。
+- 在销毁对应 Context 或释放设备前，必须通过 [axclrtDestroyStream](stream_api.md#axclrtDestroyStream) 销毁所有使用过 [axclrtEngineRunAsync](#axclrtEngineRunAsync) 的 `stream`。
+- Worker 会在某个 `stream` 首次调用 [axclrtEngineRunAsync](#axclrtEngineRunAsync) 时延迟创建并绑定底层 Native Engine Stream，旧接口与仅内存操作的 Stream 不受影响。
+- 描述符（`io` 与 `options`）在函数返回后即可复用；Device 内存分配块与 `modelId` 必须在使用它们的所有 Stream 完成同步前保持有效（生命周期契约与 [axclrtEngineExecuteAsyncV2](#axclrtEngineExecuteAsyncV2) 相同）。
+
+#### 2.54.5. 参考
+
+- [axclrtCreateStream](stream_api.md#axclrtCreateStream)
+- [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream)
+- [axclrtDestroyStream](stream_api.md#axclrtDestroyStream)

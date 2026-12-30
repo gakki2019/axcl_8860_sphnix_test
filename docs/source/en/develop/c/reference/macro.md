@@ -637,7 +637,7 @@ Pass it as `sendbuff` of [axCclAllReduce](../axccl_api.md#axCclAllReduce), [axCc
 
 ## AX_CCL_ROOT_INFO_BYTES
 
-Size in bytes of the bootstrap root-info blob. A stable wire constant: it is part of the public ABI and is exchanged between ranks, so changing it is a breaking change (a new versioned struct would be required to grow it). Mirrors NCCL uniqueId.
+Size in bytes of the bootstrap root-info blob. A stable wire constant: it is part of the public ABI and is exchanged between ranks, so changing it is a breaking change (a new versioned struct would be required to grow it).
 
 ```c
 #define AX_CCL_ROOT_INFO_BYTES 128

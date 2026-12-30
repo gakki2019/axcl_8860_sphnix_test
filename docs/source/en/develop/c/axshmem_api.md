@@ -100,8 +100,8 @@ AX_SHMEM_EXPORT axclError axShmemAlign(void **symPtr, size_t alignment, size_t s
 
 | Name | Direction | Description |
 |---|---|---|
-| symPtr | out | Receives an opaque device memory handle (`devPtr`). Set to NULL on failure. |
-| alignment | in | Power-of-two alignment in bytes, from 32 through 2^31 inclusive. Applies to both the returned token and the device physical address. |
+| symPtr | out | Receives a Device memory base address (`devPtr`). Set to NULL on failure. |
+| alignment | in | Power-of-two alignment in bytes, from 32 through 2^31 inclusive. Applies to both the returned Device memory address and the device physical address. |
 | size | in | Allocation size in bytes. A zero size succeeds with a NULL output. |
 
 #### Returns
@@ -111,7 +111,7 @@ AX_SHMEM_EXPORT axclError axShmemAlign(void **symPtr, size_t alignment, size_t s
 
 #### Note
 
-Collective across all PEs with matching `alignment` and `size`. For a nonzero allocation, one common heap offset must align every PE's Host token and device PA. Runtime uses first-fit token placement, so earlier Runtime allocations can affect support for alignments above 128 bytes. If the base addresses have incompatible residues, all PEs return [AXCL_ERR_SHMEM_UNSUPPORT](reference/error.md#AXCL_ERR_SHMEM_UNSUPPORT) with a NULL output before allocating a block. The domain remains usable. See [axShmemMalloc](#axShmemMalloc).
+Collective across all PEs with matching `alignment` and `size`. For a nonzero allocation, one common heap offset must align every PE's Device memory base address (`devPtr`) and device PA. Runtime uses first-fit Device memory address placement, so earlier Runtime allocations can affect support for alignments above 128 bytes. If the base addresses have incompatible residues, all PEs return [AXCL_ERR_SHMEM_UNSUPPORT](reference/error.md#AXCL_ERR_SHMEM_UNSUPPORT) with a NULL output before allocating a block. The domain remains usable. See [axShmemMalloc](#axShmemMalloc).
 
 <br>
 
@@ -181,7 +181,7 @@ AX_SHMEM_EXPORT axclError axShmemCalloc(void **symPtr, size_t count, size_t elem
 
 | Name | Direction | Description |
 |---|---|---|
-| symPtr | out | Receives an opaque device memory handle (`devPtr`) aligned to 128 bytes. Set to NULL on failure. |
+| symPtr | out | Receives a Device memory base address (`devPtr`) aligned to 128 bytes. Set to NULL on failure. |
 | count | in | Number of elements. |
 | elemSize | in | Size of each element in bytes. |
 
@@ -658,7 +658,7 @@ AX_SHMEM_EXPORT axclError axShmemMalloc(void **symPtr, size_t size);
 
 | Name | Direction | Description |
 |---|---|---|
-| symPtr | out | Receives an opaque device memory handle (`devPtr`) aligned to 128 bytes. Set to NULL on failure or for a zero-size request. |
+| symPtr | out | Receives a Device memory base address (`devPtr`) aligned to 128 bytes. Set to NULL on failure or for a zero-size request. |
 | size | in | Allocation size in bytes. |
 
 #### Returns
@@ -792,7 +792,7 @@ AX_SHMEM_EXPORT axclError axShmemPtr(const void *symPtr, int32_t pe, axShmemPeer
 
 | Name | Direction | Description |
 |---|---|---|
-| symPtr | in | Local symmetric `devPtr` (base pointer or interior slice). |
+| symPtr | in | Local symmetric `devPtr` (base or interior offset address). |
 | pe | in | Target PE rank in `[0, nPes - 1]`. |
 | info | out | Receives the peer physical / window address descriptor. Must not be NULL. |
 

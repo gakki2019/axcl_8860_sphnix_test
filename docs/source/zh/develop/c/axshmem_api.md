@@ -8,14 +8,14 @@ C2C 窗口由底层驱动管理。驱动报告窗口资源不足，或者 AXSHME
 
 窗口被驱逐或无法验证时建链返回 `AXCL_ERR_SHMEM_WINDOW_EXHAUSTED`。远端不可达返回 `AXCL_ERR_SHMEM_PEER_UNREACHABLE`，越界或超过 NeuLink 地址范围返回 `AXCL_ERR_SHMEM_OUT_OF_BOUNDS`。数据面不回退到 C2C DMA（CE）。
 
-初始化完成后，同一进程内的多个 Host 线程（包括未绑定当前 Context 的线程）均可并发访问本进程的 PE，并在返回后保持调用线程原有的 Context 绑定；初始化 Context 本身须保持有效直至 [axShmemFinalize](#axShmemFinalize) 或 [axShmemAbort](#axShmemAbort) 返回。建域、集体分配与释放、本地信号控制与退出使用内部控制流。无后缀的 RMA 与同步接口在初始化 Context 的默认流上执行并阻塞 Host 等待 Device Worker 返回执行结果；`*OnStream` 变体在 Host 发送异步请求及同流事件标记后返回，传 `NULL` 选用同一默认流，显式流必须属于初始化 Context。采用 NVSHMEM/CANN 风格错误归属：源流上的 Worker 入队错误、Runtime 执行或粘性跳过错误（含先前非 SHMEM Runtime 粘性错误导致后续 `PutOnStream` 被跳过）由源流 [流同步](stream_api.md#axclrtSynchronizeStream) 归属并报告；已执行的 SHMEM 业务错误由 Worker 锁存并可通过 [axShmemGetAsyncError](#axShmemGetAsyncError) 或阻塞式 `Quiet`/`BarrierAll`/`Finalize` 观测；Host `axShmemQuiet` 不承诺重放另一条流上独立的（或已消费的）Runtime 错误；跨流顺序通过 [事件记录](event_api.md#axclrtRecordEvent) 和 [跨流等待](event_api.md#axclrtStreamWaitEvent) 建立。
+初始化完成后，同一进程内的多个 Host 线程（包括未绑定当前 Context 的线程）均可并发访问本进程的 PE，并在返回后保持调用线程原有的 Context 绑定；初始化 Context 本身须保持有效直至 [axShmemFinalize](#axShmemFinalize) 或 [axShmemAbort](#axShmemAbort) 返回。建域、集体分配与释放、本地信号控制与退出使用内部控制流。无后缀的 RMA 与同步接口在初始化 Context 的默认流上执行并阻塞 Host 等待 Device Worker 返回执行结果；`*OnStream` 变体在 Host 发送异步请求及同流事件标记后返回，传 `NULL` 选用同一默认流，显式流必须属于初始化 Context。采用 AXCL 标准的流与域错误归属模型：源流上的 Worker 入队错误、Runtime 执行或粘性跳过错误（含先前非 SHMEM Runtime 粘性错误导致后续 `PutOnStream` 被跳过）由源流 [流同步](stream_api.md#axclrtSynchronizeStream) 归属并报告；已执行的 SHMEM 业务错误由 Worker 锁存并可通过 [axShmemGetAsyncError](#axShmemGetAsyncError) 或阻塞式 `Quiet`/`BarrierAll`/`Finalize` 观测；Host `axShmemQuiet` 不承诺重放另一条流上独立的（或已消费的）Runtime 错误；跨流顺序通过 [事件记录](event_api.md#axclrtRecordEvent) 和 [跨流等待](event_api.md#axclrtStreamWaitEvent) 建立。
 
 **说明**
 
 - 请使用同一发布版本的 AXCL Host 库、Device Worker 与 MSP `libax_shmem.so`。Host API 与协议允许 1–32 个 PE。每个 PE 占用独立进程和物理设备，所有设备须位于同一 Linux Host、属于同一两两可达的 C2C 域，并具有域内唯一的 chip ID。独立板卡若复用 chip ID，无法加入同一域。当前 AX8860 Linux 驱动的静态拓扑上限为 8 芯，实际建域还取决于 C2C 路由和窗口资源。本次实板覆盖 4 PE，32 PE 仅经过软件验证。
-- [axShmemMalloc](#axShmemMalloc)、[axShmemCalloc](#axShmemCalloc) 和 [axShmemAlign](#axShmemAlign) 返回的对称指针是不透明的 AXCL Device 内存句柄（`devPtr`）。Host 侧不得直接解引用；如需 Native / UserWorker 互操作，请通过 [axShmemPtr](#axShmemPtr) 获取设备侧窗口物理地址，或将 `devPtr` 直接传入 AXSHMEM / AXCL Runtime 接口。
+- [axShmemMalloc](#axShmemMalloc)、[axShmemCalloc](#axShmemCalloc) 和 [axShmemAlign](#axShmemAlign) 返回的对称指针是 AXCL 管理的设备内存地址（`devPtr`）。Host 侧不得直接解引用；如需 Native / UserWorker 互操作，请通过 [axShmemPtr](#axShmemPtr) 获取设备侧窗口物理地址，或将 `devPtr` 直接传入 AXSHMEM / AXCL Runtime 接口。
 - 在当前 AX8860 硬件版本上，硬件信号操作支持 [AX_SHMEM_SIGNAL_SET](reference/enum.md#AX_SHMEM_SIGNAL_SET) 搭配 [AX_SHMEM_CMP_GE](reference/enum.md#AX_SHMEM_CMP_GE)。
-- AXSHMEM SDK 仅安装 `axshmem.h`。应用包含 `<axshmem.h>` 并调用 `axShmem*`。源码目录 `host/sample/shmem_nvshmem/` 中的 `nvshmem.h` 是迁移样例的本地精简头文件，SDK 和 Runtime 均不提供 `nvshmem_*` 或 `nvshmemx_*` API。
+- AXSHMEM SDK 仅安装 `axshmem.h`，应用包含 `<axshmem.h>` 并调用 `axShmem*` 接口。
 - 线程安全：同 PE 上的控制面与集体调用在内部串行化；数据面调用支持多线程并发提交，并与 [axShmemFinalize](#axShmemFinalize) 安全协调不死锁。
 
 ## 同步接口的完成语义
@@ -133,20 +133,20 @@ AX_SHMEM_EXPORT axclError axShmemAlign(void **symPtr, size_t alignment, size_t s
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| symPtr | out | 接收不透明 Device 内存句柄（`devPtr`）。失败或 `size == 0` 时置为 NULL。 |
-| alignment | in | 对齐字节数，取 32 至 2³¹（含）之间的 2 的幂，同时约束返回的 Token-VA 与设备物理地址。 |
+| symPtr | out | 接收设备内存基地址（`devPtr`）。失败或 `size == 0` 时置为 NULL。 |
+| alignment | in | 对齐字节数，取 32 至 2³¹（含）之间的 2 的幂，同时约束返回的设备内存地址与设备物理地址。 |
 | size | in | 分配字节数。传 0 时本地直接成功并返回 NULL，不发起跨 PE 通信。 |
 
 #### 2.2.3. 返回值
 
 - `AXCL_SUCC`：对齐的对称内存块已分配（或 `size == 0` 时返回 NULL）。
-- `AXCL_ERR_SHMEM_UNSUPPORT`：各 PE 的 Token-VA 和物理堆基址无法使用一个共同对齐偏移。
+- `AXCL_ERR_SHMEM_UNSUPPORT`：各 PE 的设备内存堆基址（`devPtr` 基址）和物理堆基址无法使用一个共同对齐偏移。
 - 其他错误：失败。
 
 #### 2.2.4. 说明
 
-- 非零分配要求所有 PE 按相同顺序调用，并传入相同的 `alignment` 和 `size`。成功时，返回的 Token-VA 和对应的设备物理地址都满足指定对齐。集体在先前 SHMEM 任务排空并经全员确认后完成，可在关闭硬件信号堆时使用。
-- Token-VA 按本进程设备分区内最低地址的可用区间分配。对于大于 128 字节的对齐 `A`，每个 PE 的 Token-VA 堆基址和物理堆基址对 `A` 取模都必须得到同一余数。例如，某个 PE 的物理堆基址能被 4096 整除，而此前的普通 Runtime 分配使其 Token-VA 堆基址除以 4096 余 128，则共同偏移无法同时对齐这两个地址。
+- 非零分配要求所有 PE 按相同顺序调用，并传入相同的 `alignment` 和 `size`。成功时，返回的设备内存地址和对应的设备物理地址都满足指定对齐。集体在先前 SHMEM 任务排空并经全员确认后完成，可在关闭硬件信号堆时使用。
+- 设备内存地址按本进程设备分区内最低地址的可用区间分配。对于大于 128 字节的对齐 `A`，每个 PE 的设备内存堆基址（`devPtr` 基址）和物理堆基址对 `A` 取模都必须得到同一余数。例如，某个 PE 的物理堆基址能被 4096 整除，而此前的普通 Runtime 分配使其设备内存堆基址除以 4096 余 128，则共同偏移无法同时对齐这两个地址。
 - 遇到上述余数不兼容，所有 PE 均返回 `AXCL_ERR_SHMEM_UNSUPPORT`、输出 NULL，本次请求不消耗对称堆空间。若业务允许 128 字节对齐，各 PE 可共同改用 [axShmemMalloc](#axShmemMalloc) 或 [axShmemCalloc](#axShmemCalloc)。若算法必须满足更高对齐，应向上层返回此次错误。
 
 <br>
@@ -224,7 +224,7 @@ AX_SHMEM_EXPORT axclError axShmemCalloc(void **symPtr, size_t count, size_t elem
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| symPtr | out | 接收不透明 Device 内存句柄（`devPtr`）。非零分配成功时，句柄和设备物理地址均按 128 字节对齐。失败或任一因子为 0 时置为 NULL。 |
+| symPtr | out | 接收设备内存基地址（`devPtr`）。非零分配成功时，设备内存基地址和设备物理地址均按 128 字节对齐。失败或任一因子为 0 时置为 NULL。 |
 | count | in | 元素个数。 |
 | elemSize | in | 单个元素字节数。 |
 
@@ -342,7 +342,7 @@ AX_SHMEM_EXPORT axclError axShmemFree(void *symPtr);
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| symPtr | in | 由 [axShmemMalloc](#axShmemMalloc)、[axShmemCalloc](#axShmemCalloc) 或 [axShmemAlign](#axShmemAlign) 返回的基地址指针。传 `NULL` 直接成功且不发起跨 PE 通信。 |
+| symPtr | in | 由 [axShmemMalloc](#axShmemMalloc)、[axShmemCalloc](#axShmemCalloc) 或 [axShmemAlign](#axShmemAlign) 返回的设备内存基地址。传 `NULL` 直接成功且不发起跨 PE 通信。 |
 
 #### 2.9.3. 返回值
 
@@ -742,7 +742,7 @@ AX_SHMEM_EXPORT axclError axShmemMalloc(void **symPtr, size_t size);
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| symPtr | out | 接收不透明 Device 内存句柄（`devPtr`）。非零分配成功时，句柄和设备物理地址均按 128 字节对齐。失败或 `size == 0` 时置为 NULL。 |
+| symPtr | out | 接收设备内存基地址（`devPtr`）。非零分配成功时，设备内存基地址和设备物理地址均按 128 字节对齐。失败或 `size == 0` 时置为 NULL。 |
 | size | in | 分配字节数。传 0 时本地直接成功并返回 NULL，不发起跨 PE 通信。 |
 
 #### 2.22.3. 返回值
@@ -753,7 +753,7 @@ AX_SHMEM_EXPORT axclError axShmemMalloc(void **symPtr, size_t size);
 #### 2.22.4. 说明
 
 - 所有 PE 必须按相同顺序以相同参数调用所有内存与信号集体接口。非零分配在所有 PE 排空先前 SHMEM 任务并达成共识后返回，不依赖硬件信号堆。
-- 返回的 `devPtr` 可直接用于 AXSHMEM RMA、`axclrtMemcpy` 和 `axclrtEngine*`，支持块内字节偏移运算，这类内存通过 [axShmemFree](#axShmemFree) 集体释放。Runtime 会拒绝用 `axclrtFree` 释放或用 `axclrtIpcMemGetExportKey` 导出该句柄。
+- 返回的 `devPtr` 可直接用于 AXSHMEM RMA、`axclrtMemcpy` 和 `axclrtEngine*`，支持块内字节偏移运算，这类内存通过 [axShmemFree](#axShmemFree) 集体释放。Runtime 会拒绝用 `axclrtFree` 释放或用 `axclrtIpcMemGetExportKey` 导出该设备内存地址。
 
 <br>
 
@@ -875,7 +875,7 @@ AX_SHMEM_EXPORT axclError axShmemPtr(const void *symPtr, int32_t pe, axShmemPeer
 
 | 名称 | 方向 | 说明 |
 |---|---|---|
-| symPtr | in | 本 PE 的对称 `devPtr`（基地址或块内偏移指针）。 |
+| symPtr | in | 本 PE 的对称 `devPtr`（基地址或块内偏移地址）。 |
 | pe | in | 目标 PE 编号，范围 `[0, nPes - 1]`。 |
 | info | out | 接收 [axShmemPeerAddrInfo](reference/struct.md#axShmemPeerAddrInfo) 地址元数据。 |
 
@@ -979,6 +979,19 @@ AX_SHMEM_EXPORT axclError axShmemPut2DOnStream(void *remoteDst, size_t dstPitch,
 - `AXCL_SUCC`：请求已提交至 `stream`。
 - 其他错误：失败。
 
+#### 2.30.4. 一次提交多行数据
+
+当所有行都已就绪、目的 PE 相同，且行之间没有依赖或单独的完成通知时，可把逐行 Put 改成一次二维传输。例如，每行写 64 字节，相邻两行之间留空 128 字节，行跨距为 192 字节。以下代码在已初始化的流上提交 1,024 行。
+
+```c
+axclError rc = axShmemPut2DOnStream(dst, 192, src, 192, 64, 1024, pe, stream);
+if (rc == AXCL_SUCC) {
+    rc = axclrtSynchronizeStream(stream);
+}
+```
+
+源、目的各自的分配必须覆盖完整跨度，本例至少为 `1023 * 192 + 64` 字节。只写每行的有效部分，目的端的行间空隙保持不变。应在流成功完成后再复用源缓冲区。接收方仍需通过双方约定的同步方式确认数据可读，参见 `host/sample/shmem/main.cpp` 的 `stage_put_2d`。
+
 <br>
 
 <a id="axShmemPutBatch"></a>
@@ -1008,6 +1021,8 @@ AX_SHMEM_EXPORT axclError axShmemPutBatch(const axShmemPutOp *ops, size_t numOps
 #### 2.31.4. 说明
 
 - 提交前会对整批参数进行完整校验；若设备侧在执行中间某条时失败，之前已执行的条目可能已生效。
+- 对于同一远端 PE 上等宽、固定步距、互不重叠且不带信号的行，`axShmemPutBatch` 和 `axShmemPutBatchOnStream` 可在校验通过后将整批提交为一次二维传输。源和目的行跨距可以不同。带信号、跨分配或不规则的批次仍按原有规则处理。
+- 每批上限仍为 256 笔。若已有完整矩形，且无需中间同步，可直接调用 [axShmemPut2DOnStream](#axShmemPut2DOnStream)，省去逐行构造描述符和多次提交。
 
 <br>
 

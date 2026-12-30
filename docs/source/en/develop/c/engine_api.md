@@ -309,7 +309,7 @@ AXCL_EXPORT axclError axclrtEngineExecuteAsyncV2(uint64_t modelId, uint64_t cont
 | modelId | in | Loaded model ID. |
 | contextId | in | Engine Context ID created for `modelId`. |
 | group | in | Shape-group index. Must be 0: only the default shape group is supported. |
-| io | in | Caller-owned complete IO descriptor with RT Tokens. Must not be NULL. |
+| io | in | Caller-owned complete IO descriptor with Device memory addresses. Must not be NULL. |
 | stream | in | Stream that receives the inference request. Pass NULL to use the current runtime Context's default Stream. |
 
 #### Returns
@@ -326,8 +326,8 @@ AXCL_EXPORT axclError axclrtEngineExecuteAsyncV2(uint64_t modelId, uint64_t cont
 - Exception: if the Device cannot obtain its Context or Stream for the request, for example because it is out of resources, the request is discarded without running and no error is reported by the later synchronization.
 - Inferences on the same Stream and Engine Context run one after another. Using one Engine Context on several Streams at the same time requires the application to order them with Events.
 - Keep the model, Engine Context, and all bound Device buffers valid until the inference has finished. A timed-out wait does not cancel it.
-- IO fields follow axclrtEngineExecuteV2. Token bindings are resolved once on Host, including device and bounds checks. The caller remains responsible for all buffer lifetimes.
-- AX_ENGINE_IO_T carries no cache attributes. Runtime obtains cached flags from output Tokens. Worker selects Native SHARED_CACHED or SHARED_UNCACHED from these flags. Native validates output addresses and memory support; outputs without Device VA are rejected. Native errors appear on synchronization. Free RT-owned memory through RT.
+- IO fields follow axclrtEngineExecuteV2. Device memory address bindings are resolved once on Host, including device and bounds checks. The caller remains responsible for all buffer lifetimes.
+- AX_ENGINE_IO_T carries no cache attributes. Runtime obtains cached flags from output Device memory addresses. Worker selects Native SHARED_CACHED or SHARED_UNCACHED from these flags. Native validates output addresses and memory support; outputs without Device VA are rejected. Native errors appear on synchronization. Free RT-owned memory through RT.
 - Requires a matching Host Runtime and Worker supporting aggregate IO and output cache attributes.
 - This aggregate entry replaces the original axclrtEngineIO argument of ExecuteAsyncV2 with AX_ENGINE_IO_T; callers of the earlier V2 entry must rebuild and migrate their IO descriptors.
 - IO descriptors are serialized before return and may then be reused or released; tensor buffers must remain valid.
@@ -369,7 +369,7 @@ AXCL_EXPORT axclError axclrtEngineExecuteV2(uint64_t modelId, uint64_t contextId
 
 #### Note
 
-No CreateIO or SetBuffer calls are needed. Descriptor arrays and Device buffers must remain valid until return. Buffers must belong to the default Stream's device. This call does not allocate or copy tensor data and does not take ownership of any caller memory. Each buffer must use phyAddr=0 and a nonnull RT Token-VA in pVirAddr. Host resolves addresses, bounds and device ownership from the Token. Nonzero phyAddr and invalid Tokens are rejected. RT allocations and IPC imports are accepted; axclrtMemMapDevAddr Tokens are unsupported because their cache attributes are unknown. A Token with no Device VA requires model/Engine support for physical-only IO. Custom pStride/nStrideSize and pIoSetting are currently unsupported and must be NULL/0. nSize is a positive uint64 byte capacity including all batches. Retain RT handles for memory operations and buffer lifetime. Neither Token-VA nor Device VA may be dereferenced on Host. RT model/Context handles remain unchanged. This Token convention is specific to RT V2: do not pass Token descriptors directly to Native Engine. The axcl_test_rtengine cases axclrtEngineV2Test.* provide runnable examples and output comparisons. The optional DISABLED_LatencyComparison case compares fixed IO and repeated binding in C++.
+No CreateIO or SetBuffer calls are needed. Descriptor arrays and Device buffers must remain valid until return. Buffers must belong to the default Stream's device. This call does not allocate or copy tensor data and does not take ownership of any caller memory. Each buffer must use phyAddr=0 and a nonnull Device memory address (`devPtr`) in pVirAddr. Host resolves addresses, bounds and device ownership from the Device memory address. Nonzero phyAddr and invalid Device memory addresses are rejected. RT allocations and IPC imports are accepted; Device memory addresses registered via axclrtMemMapDevAddr are unsupported because their cache attributes are unknown. A Device memory address with no Device VA requires model/Engine support for physical-only IO. Custom pStride/nStrideSize and pIoSetting are currently unsupported and must be NULL/0. nSize is a positive uint64 byte capacity including all batches. Retain the base address for memory release and buffer lifetime. Neither the Device memory address nor Device VA may be dereferenced on Host. RT model/Context handles remain unchanged. This descriptor convention is specific to RT V2: do not pass these descriptors directly to Native Engine.
 
 <br>
 
@@ -546,7 +546,7 @@ AXCL_EXPORT axclError axclrtEngineGetInputBufferByIndex(axclrtEngineIO io, uint3
 |---|---|---|
 | io | in | Valid IO binding handle. |
 | index | in | Input index, starting at 0. Must be less than the number of inputs. |
-| dataBuffer | out | Receives the stored Device memory handle. Must not be NULL. |
+| dataBuffer | out | Receives the stored Device memory address. Must not be NULL. |
 | size | out | Receives the stored buffer size in bytes. Must not be NULL. |
 
 #### Returns
@@ -578,7 +578,7 @@ AXCL_EXPORT axclError axclrtEngineGetInputBufferByName(axclrtEngineIO io, const 
 |---|---|---|
 | io | in | Valid IO binding handle. |
 | name | in | Input tensor name. Must not be NULL and must match an input of `io`. |
-| dataBuffer | out | Receives the stored Device memory handle. Must not be NULL. |
+| dataBuffer | out | Receives the stored Device memory address. Must not be NULL. |
 | size | out | Receives the stored buffer size in bytes. Must not be NULL. |
 
 #### Returns
@@ -829,7 +829,7 @@ AXCL_EXPORT axclError axclrtEngineGetModelTypeFromMem(const void *model, uint64_
 
 | Name | Direction | Description |
 |---|---|---|
-| model | in | Device memory handle containing model data. Must not be NULL. |
+| model | in | Device memory address containing model data. Must not be NULL. |
 | modelSize | in | Model data size in bytes. Must be greater than 0. |
 | modelType | out | Receives the model type. Must not be NULL. |
 
@@ -936,7 +936,7 @@ AXCL_EXPORT axclError axclrtEngineGetOutputBufferByIndex(axclrtEngineIO io, uint
 |---|---|---|
 | io | in | Valid IO binding handle. |
 | index | in | Output index, starting at 0. Must be less than the number of outputs. |
-| dataBuffer | out | Receives the stored Device memory handle. Must not be NULL. |
+| dataBuffer | out | Receives the stored Device memory address. Must not be NULL. |
 | size | out | Receives the stored buffer size in bytes. Must not be NULL. |
 
 #### Returns
@@ -968,7 +968,7 @@ AXCL_EXPORT axclError axclrtEngineGetOutputBufferByName(axclrtEngineIO io, const
 |---|---|---|
 | io | in | Valid IO binding handle. |
 | name | in | Output tensor name. Must not be NULL and must match an output of `io`. |
-| dataBuffer | out | Receives the stored Device memory handle. Must not be NULL. |
+| dataBuffer | out | Receives the stored Device memory address. Must not be NULL. |
 | size | out | Receives the stored buffer size in bytes. Must not be NULL. |
 
 #### Returns
@@ -1224,7 +1224,7 @@ AXCL_EXPORT axclError axclrtEngineGetUsageFromMem(const void *model, uint64_t mo
 
 | Name | Direction | Description |
 |---|---|---|
-| model | in | Device memory handle containing model data. Must not be NULL. |
+| model | in | Device memory address containing model data. Must not be NULL. |
 | modelSize | in | Model data size in bytes. Must be greater than 0. |
 | sysSize | out | Receives system-memory usage in bytes. The current implementation returns 0. Must not be NULL. |
 | cmmSize | out | Receives CMM memory usage in bytes. Must not be NULL. |
@@ -1404,7 +1404,7 @@ AXCL_EXPORT axclError axclrtEngineLoadFromMem(const void *model, uint64_t modelS
 
 | Name | Direction | Description |
 |---|---|---|
-| model | in | Device memory handle containing the model data. Must not be NULL. |
+| model | in | Device memory address containing the model data. Must not be NULL. |
 | modelSize | in | Model data size in bytes. Must be greater than 0. |
 | modelId | out | Receives the model ID used by subsequent Engine APIs. Must not be NULL. |
 
@@ -1436,14 +1436,14 @@ AXCL_EXPORT axclError axclrtEngineRunAsync(uint64_t modelId, const AX_ENGINE_IO_
 | Name | Direction | Description |
 |---|---|---|
 | modelId | in | Loaded model ID. |
-| io | in | Caller-owned complete IO descriptor with RT Token-VAs (phyAddr=0). Must not be NULL. |
-| options | in | Optional per-submission attributes and shape-group options; pass NULL for defaults (group 0, READ inputs, WRITE outputs, memory attributes resolved from Token-VAs). |
+| io | in | Caller-owned complete IO descriptor with Device memory addresses (phyAddr=0). Must not be NULL. |
+| options | in | Optional per-submission attributes and shape-group options; pass NULL for defaults (group 0, READ inputs, WRITE outputs, memory attributes resolved from Device memory addresses). |
 | stream | in | Explicit Runtime Stream created by [axclrtCreateStream](stream_api.md#axclrtCreateStream) that binds 1:1 to a Worker-managed Native Engine Stream and coordinates ordering, synchronization, and Events. Must not be NULL. |
 
 #### Returns
 
 - `AXCL_SUCC`: The inference request was submitted asynchronously.
-- `others`: Local parameter or Token-VA validation failure.
+- `others`: Local parameter or Device memory address validation failure.
 
 #### Note
 
@@ -1574,7 +1574,7 @@ AXCL_EXPORT axclError axclrtEngineSetInputBufferByIndex(axclrtEngineIO io, uint3
 |---|---|---|
 | io | in | Valid IO binding handle. |
 | index | in | Input index, starting at 0. Must be less than the number of inputs. |
-| dataBuffer | in | Device memory handle to bind. Must not be NULL. |
+| dataBuffer | in | Device memory address to bind. Must not be NULL. |
 | size | in | Bound buffer size in bytes, must be greater than zero. |
 
 #### Returns
@@ -1606,7 +1606,7 @@ AXCL_EXPORT axclError axclrtEngineSetInputBufferByName(axclrtEngineIO io, const 
 |---|---|---|
 | io | in | Valid IO binding handle. |
 | name | in | Input tensor name. Must not be NULL and must match an input of `io`. |
-| dataBuffer | in | Device memory handle to bind. Must not be NULL. |
+| dataBuffer | in | Device memory address to bind. Must not be NULL. |
 | size | in | Bound buffer size in bytes, must be greater than zero. |
 
 #### Returns
@@ -1638,7 +1638,7 @@ AXCL_EXPORT axclError axclrtEngineSetOutputBufferByIndex(axclrtEngineIO io, uint
 |---|---|---|
 | io | in | Valid IO binding handle. |
 | index | in | Output index, starting at 0. Must be less than the number of outputs. |
-| dataBuffer | in | Device memory handle to bind. Must not be NULL. |
+| dataBuffer | in | Device memory address to bind. Must not be NULL. |
 | size | in | Bound buffer size in bytes, must be greater than zero. |
 
 #### Returns
@@ -1670,7 +1670,7 @@ AXCL_EXPORT axclError axclrtEngineSetOutputBufferByName(axclrtEngineIO io, const
 |---|---|---|
 | io | in | Valid IO binding handle. |
 | name | in | Output tensor name. Must not be NULL and must match an output of `io`. |
-| dataBuffer | in | Device memory handle to bind. Must not be NULL. |
+| dataBuffer | in | Device memory address to bind. Must not be NULL. |
 | size | in | Bound buffer size in bytes, must be greater than zero. |
 
 #### Returns

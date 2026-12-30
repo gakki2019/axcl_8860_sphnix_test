@@ -9,14 +9,14 @@
 - [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey): Export device memory for cross-process sharing and obtain an IPC key.
 - [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey): Import shared device memory using an IPC key.
 - [axclrtIpcMemSetImportPid](#axclrtIpcMemSetImportPid): Set the target Host TGID whitelist for an exported IPC key.
-- [axclrtMalloc](#axclrtMalloc): Allocate physically contiguous memory on the device associated with the calling thread's current Context.
-- [axclrtMallocCached](#axclrtMallocCached): Allocate cached, physically contiguous memory on the device associated with the current Context.
+- [axclrtMalloc](#axclrtMalloc): Allocate `size` bytes of non-cached, physically contiguous linear memory on the device associated with the calling thread's current Context.
+- [axclrtMallocCached](#axclrtMallocCached): Allocate `size` bytes of cached, physically contiguous linear memory on the device associated with the calling thread's current Context.
 - [axclrtMallocHost](#axclrtMallocHost): Allocate Host virtual memory.
 - [axclrtMemFlush](#axclrtMemFlush): Write cached data for a Device memory range back to DDR.
-- [axclrtMemGetAddressRange](#axclrtMemGetAddressRange): Get the base handle and size of an allocation or external registration managed by AXCL runtime.
-- [axclrtMemGetDevAddr](#axclrtMemGetDevAddr): Export underlying device physical and virtual addresses from a device memory handle.
+- [axclrtMemGetAddressRange](#axclrtMemGetAddressRange): Get the base address and size of an allocation or external registration managed by AXCL runtime.
+- [axclrtMemGetDevAddr](#axclrtMemGetDevAddr): Export underlying device physical and virtual addresses from a Device memory address.
 - [axclrtMemInvalidate](#axclrtMemInvalidate): Invalidate cached data for a Device memory range.
-- [axclrtMemMapDevAddr](#axclrtMemMapDevAddr): Register external device memory (e.g. from Native modules) as a temporary mapped device pointer.
+- [axclrtMemMapDevAddr](#axclrtMemMapDevAddr): Register external device memory (e.g. from Native modules) as a Device memory address.
 - [axclrtMemUnmapDevAddr](#axclrtMemUnmapDevAddr): Unregister an external device memory registered via [axclrtMemMapDevAddr](#axclrtMemMapDevAddr).
 - [axclrtMemcmp](#axclrtMemcmp): Synchronously determine whether two Device memory ranges contain identical bytes.
 - [axclrtMemcmpAsync](#axclrtMemcmpAsync): Asynchronously submit a comparison of two Device memory ranges to a specified Stream.
@@ -50,7 +50,7 @@ AXCL_EXPORT axclError axclrtFree(void *devPtr);
 
 | Name | Direction | Description |
 |---|---|---|
-| devPtr | in | Base Device memory address returned by [axclrtMalloc](#axclrtMalloc), [axclrtMallocCached](#axclrtMallocCached), or imported via [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey). |
+| devPtr | in | Device memory base address returned by [axclrtMalloc](#axclrtMalloc) or [axclrtMallocCached](#axclrtMallocCached), or imported via [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey). |
 
 #### Returns
 
@@ -59,11 +59,10 @@ AXCL_EXPORT axclError axclrtFree(void *devPtr);
 
 #### Note
 
-- This function can free Device memory allocated by [axclrtMalloc](#axclrtMalloc) or [axclrtMallocCached](#axclrtMallocCached), as well as local virtual address mappings imported via [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey). Must pass the base allocation handle; interior pointers are rejected.
-- For imported memory ([axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey)), this function releases the local virtual address mapping without deallocating the underlying device physical memory allocated by the producer process.
-- For locally allocated device memory, the calling thread must set a Context for the device that owns the memory as its current Context. For imported memory, no active Context is required.
-- Before freeing locally allocated memory, this function removes its exported IPC key and producer reference, if any. The old key cannot be imported again, including after the physical address is reused. Consumer IPC references and imported handles are not revoked; consumers must still close their references and free their local handles.
-- The producer must wait for all consumers to finish using the memory. Automatic key revocation does not synchronize consumers or make their existing handles safe after the physical memory is freed.
+- This function can free Device memory allocated by [axclrtMalloc](#axclrtMalloc) or [axclrtMallocCached](#axclrtMallocCached), as well as local Device memory address mappings imported via [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey). Must pass the base address; interior offset addresses are rejected.
+- For imported memory ([axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey)), this function releases the local Device memory address mapping without deallocating the underlying device physical memory allocated by the producer process.
+- Before freeing locally allocated memory, this function removes its exported IPC key and producer reference, if any. The old key cannot be imported again, including after the physical address is reused. Consumer IPC references and imported Device memory addresses are not revoked; consumers must still close their references and free their local Device memory addresses.
+- The producer must wait for all consumers to finish using the memory. Automatic key revocation does not synchronize consumers or make their existing Device memory addresses safe after the physical memory is freed.
 - Explicit producer [axclrtIpcMemClose](#axclrtIpcMemClose) before this call remains supported. Closing an automatically revoked key fails unless the caller still holds an import reference. If remote memory release fails after revocation, the export remains removed. If revocation fails, this function does not release the physical memory.
 - Requires a matching Runtime driver with IPC export revocation support for locally allocated memory.
 - After this function succeeds, `devPtr` is invalid and must not be used again.
@@ -101,7 +100,7 @@ AXCL_EXPORT axclError axclrtFreeHost(void *hostPtr);
 
 #### Note
 
-- This function can free only Host virtual memory allocated by [axclrtMallocHost](#axclrtMallocHost). Interior pointers, Device addresses, and memory that has already been freed are rejected.
+- This function can free only Host virtual memory allocated by [axclrtMallocHost](#axclrtMallocHost). Interior offset addresses, Device memory addresses, and memory that has already been freed are rejected.
 - No current Context is required. The memory need not be freed under the device used to allocate it.
 - At least one usable active device is required. For a non-NULL pointer, this is checked before allocation validity; if no such device is available, the call fails and the allocation remains valid.
 - The application must complete all asynchronous operations using `hostPtr` before calling this function.
@@ -172,12 +171,12 @@ AXCL_EXPORT axclError axclrtIpcMemClose(const char *key);
 
 #### Note
 
-- Both the producer process (which called [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey)) and consumer processes (which called [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey)) should invoke this function to release their IPC references before freeing their handles. Producer [axclrtFree](#axclrtFree) also removes its export reference if it has not been closed. Consumers must still call this function for every import reference.
+- Both the producer process (which called [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey)) and consumer processes (which called [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey)) should invoke this function to release their IPC references before freeing their base addresses. Producer [axclrtFree](#axclrtFree) also removes its export reference if it has not been closed. Consumers must still call this function for every import reference.
 - Fails if the calling process holds no IPC reference for `key`.
 - Each call releases one IPC reference. A process that imported `key` several times must call this function once per import. If the process also exported `key`, its import references are released before its export reference.
 - After the producer process closes `key`, new imports of `key` fail.
 - For a given key, all consumer processes should invoke [axclrtIpcMemClose](#axclrtIpcMemClose) before the producer process invokes [axclrtIpcMemClose](#axclrtIpcMemClose).
-- This function releases the IPC reference in the driver, but does not release the local virtual address mapping. Use [axclrtFree](#axclrtFree) to release the memory pointer.
+- This function releases the IPC reference in the driver, but does not release the local Device memory address mapping. Use [axclrtFree](#axclrtFree) to release the base address.
 
 #### Remark
 
@@ -203,7 +202,7 @@ AXCL_EXPORT axclError axclrtIpcMemGetExportKey(void *devPtr, char *key, size_t l
 
 | Name | Direction | Description |
 |---|---|---|
-| devPtr | in | Base device memory address to export. Must not be NULL. |
+| devPtr | in | Device memory base address to export. Must not be NULL. |
 | key | out | Buffer to receive the null-terminated IPC key string. Must not be NULL. |
 | len | in | Length of `key` in bytes, must be exactly [AXCL_IPC_KEY_MAX_LEN](reference/macro.md#AXCL_IPC_KEY_MAX_LEN). |
 | flags | in | Export flags. Must be either [AXCL_IPC_EXPORT_FLAG_DEFAULT](reference/macro.md#AXCL_IPC_EXPORT_FLAG_DEFAULT) or [AXCL_IPC_EXPORT_FLAG_DISABLE_PID_VALIDATION](reference/macro.md#AXCL_IPC_EXPORT_FLAG_DISABLE_PID_VALIDATION). |
@@ -216,7 +215,7 @@ AXCL_EXPORT axclError axclrtIpcMemGetExportKey(void *devPtr, char *key, size_t l
 #### Note
 
 - `devPtr` must be the base address of an allocation created by [axclrtMalloc](#axclrtMalloc) or [axclrtMallocCached](#axclrtMallocCached) in the calling process.
-- Interior offset pointers, memory imported via [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey), and external memory registered via [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) cannot be exported.
+- Interior offset addresses, memory imported via [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey), and external memory registered via [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) cannot be exported.
 - An allocation can have only one exported key at a time. Exporting it again fails until this process closes the existing key with [axclrtIpcMemClose](#axclrtIpcMemClose).
 
 #### Remark
@@ -243,22 +242,22 @@ AXCL_EXPORT axclError axclrtIpcMemImportByKey(void **devPtr, const char *key);
 
 | Name | Direction | Description |
 |---|---|---|
-| devPtr | out | Receives the imported device memory handle in the caller's address space. Must not be NULL. |
+| devPtr | out | Receives the imported Device memory base address in the caller's address space. Must not be NULL. |
 | key | in | Null-terminated IPC key string returned by [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey). Must not be NULL. |
 
 #### Returns
 
-- `AXCL_SUCC`: The shared device memory was imported and its handle was written to `devPtr`.
+- `AXCL_SUCC`: The shared device memory was imported and its base address was written to `devPtr`.
 - `others`: Failure.
 
 #### Note
 
-- Each successful call creates a new local handle for the shared device memory and takes one IPC reference to `key`. Importing the same key again in a process returns a distinct handle.
+- Each successful call creates a new local base address for the shared device memory and takes one IPC reference to `key`. Importing the same key again in a process returns a distinct base address.
 - The device that owns the shared memory must be active in the calling process.
 - Fails if `key` is not a currently exported key, or if the key was exported with [AXCL_IPC_EXPORT_FLAG_DEFAULT](reference/macro.md#AXCL_IPC_EXPORT_FLAG_DEFAULT) and the calling process is not in its whitelist.
-- For each successful import, callers must release the IPC reference via [axclrtIpcMemClose](#axclrtIpcMemClose) and the local handle via [axclrtFree](#axclrtFree). Do not pass imported handles to [axclrtMemUnmapDevAddr](#axclrtMemUnmapDevAddr).
-- An imported handle has no Native Device VA; [axclrtMemGetDevAddr](#axclrtMemGetDevAddr) reports device_va as 0 for it.
-- Lifetime constraint: The producer process's allocation lifecycle must strictly encompass the consumer's usage duration. Closing the key or destroying consumer handles does not coordinate physical memory retention; freeing the memory prematurely in the producer results in undefined behavior (dangling hardware access).
+- For each successful import, callers must release the IPC reference via [axclrtIpcMemClose](#axclrtIpcMemClose) and the local base address via [axclrtFree](#axclrtFree). Do not pass imported Device memory addresses to [axclrtMemUnmapDevAddr](#axclrtMemUnmapDevAddr).
+- An imported Device memory address has no Native Device VA; [axclrtMemGetDevAddr](#axclrtMemGetDevAddr) reports device_va as 0 for it.
+- Lifetime constraint: The producer process's allocation lifecycle must strictly encompass the consumer's usage duration. Closing the key or releasing consumer Device memory addresses does not coordinate physical memory retention; freeing the memory prematurely in the producer results in undefined behavior (dangling hardware access).
 
 #### Remark
 
@@ -312,7 +311,9 @@ AXCL_EXPORT axclError axclrtIpcMemSetImportPid(const char *key, const int32_t *t
 
 ### axclrtMalloc
 
-Allocate physically contiguous memory on the device associated with the calling thread's current Context.
+Allocate `size` bytes of non-cached, physically contiguous linear memory on the device associated with the calling thread's current Context.
+
+Memory allocated by this function is non-cached, so no user cache maintenance is required between the Device CPU and NPU/DMA. It returns the same kind of Device memory address as [axclrtMallocCached](#axclrtMallocCached); the only difference is that this function allocates non-cached memory, whereas [axclrtMallocCached](#axclrtMallocCached) allocates cached memory that requires cache coherency maintenance when needed.
 
 #### Function
 
@@ -324,7 +325,7 @@ AXCL_EXPORT axclError axclrtMalloc(void **devPtr, size_t size, axclrtMemMallocPo
 
 | Name | Direction | Description |
 |---|---|---|
-| devPtr | out | Receives an opaque handle representing Device memory on success. |
+| devPtr | out | Receives the base address of the allocated Device memory on success. |
 | size | in | Number of bytes to allocate. It must be at least 1 and must not exceed the Device CMM single-allocation limit. |
 | policy | in | Device memory allocation policy. |
 
@@ -335,9 +336,9 @@ AXCL_EXPORT axclError axclrtMalloc(void **devPtr, size_t size, axclrtMemMallocPo
 
 #### Note
 
-- This function does not initialize the allocated memory. Use [axclrtMemset](#axclrtMemset) when initialization is required.
-- `devPtr` is an opaque handle used by AXCL APIs. It is not a Host pointer and must not be dereferenced by the Host application, nor treated as a physical address.
-- Free the allocation with [axclrtFree](#axclrtFree) using the base handle while a Context for the same device is current.
+- `devPtr` is a Device memory address managed by the AXCL runtime for AXCL APIs. Byte-offset arithmetic within the allocation (such as `(uint8_t *)devPtr + offset`) is supported.
+- `devPtr` must not be dereferenced on the Host, and it is neither a Device physical address (Device PA) nor a Device virtual address (Device VA). Do not pass it directly to Native SDK APIs; use [axclrtMemGetDevAddr](#axclrtMemGetDevAddr) to obtain the underlying Device PA/VA.
+- [axclrtFree](#axclrtFree) and [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey) require the exact base address returned by this function; interior offset addresses are rejected.
 - Frequent allocation and deallocation can reduce performance. Preallocate memory or manage allocations in the application when possible.
 
 #### Example
@@ -351,6 +352,7 @@ AXCL_EXPORT axclError axclrtMalloc(void **devPtr, size_t size, axclrtMemMallocPo
 #### Remark
 
 - [axclrtFree](#axclrtFree)
+- [axclrtMallocCached](#axclrtMallocCached)
 
 <br>
 
@@ -358,7 +360,11 @@ AXCL_EXPORT axclError axclrtMalloc(void **devPtr, size_t size, axclrtMemMallocPo
 
 ### axclrtMallocCached
 
-Allocate cached, physically contiguous memory on the device associated with the current Context.
+Allocate `size` bytes of cached, physically contiguous linear memory on the device associated with the calling thread's current Context.
+
+Memory allocated by this function is cached. When sharing data between the Device CPU and hardware engines such as NPU or DMA, the caller must maintain cache coherency as required using [axclrtMemFlush](#axclrtMemFlush) and [axclrtMemInvalidate](#axclrtMemInvalidate).
+
+This function returns the same kind of Device memory address as [axclrtMalloc](#axclrtMalloc) with the same addressing rules. Memory allocated by this function carries [AXCL_POINTER_ATTRIBUTE_FLAG_CACHED](reference/enum.md#AXCL_POINTER_ATTRIBUTE_FLAG_CACHED) (queryable via [axclrtPointerGetAttributes](#axclrtPointerGetAttributes)), whereas [axclrtMalloc](#axclrtMalloc) allocates non-cached memory.
 
 #### Function
 
@@ -370,7 +376,7 @@ AXCL_EXPORT axclError axclrtMallocCached(void **devPtr, size_t size, axclrtMemMa
 
 | Name | Direction | Description |
 |---|---|---|
-| devPtr | out | Receives an opaque handle representing cached Device memory on success. |
+| devPtr | out | Receives the base address of the allocated cached Device memory on success. |
 | size | in | Number of bytes to allocate. It must be at least 1 and must not exceed the Device CMM single-allocation limit. |
 | policy | in | Device memory allocation policy. |
 
@@ -381,13 +387,14 @@ AXCL_EXPORT axclError axclrtMallocCached(void **devPtr, size_t size, axclrtMemMa
 
 #### Note
 
-- The returned allocation is recorded with [AXCL_POINTER_ATTRIBUTE_FLAG_CACHED](reference/enum.md#AXCL_POINTER_ATTRIBUTE_FLAG_CACHED) and can be queried with [axclrtPointerGetAttributes](#axclrtPointerGetAttributes).
-- `devPtr` is an opaque handle used by AXCL APIs. It must not be dereferenced by the Host, nor treated as a physical address.
+- `devPtr` is a Device memory address managed by the AXCL runtime for AXCL APIs. Byte-offset arithmetic within the allocation (such as `(uint8_t *)devPtr + offset`) is supported.
+- `devPtr` must not be dereferenced on the Host, and it is neither a Device physical address (Device PA) nor a Device virtual address (Device VA). Do not pass it directly to Native SDK APIs; use [axclrtMemGetDevAddr](#axclrtMemGetDevAddr) to obtain the underlying Device PA/VA.
 - Use [axclrtMemFlush](#axclrtMemFlush) and [axclrtMemInvalidate](#axclrtMemInvalidate) to maintain cache coherency when required.
-- Free the allocation with [axclrtFree](#axclrtFree) using the base handle while a Context for the same device is current.
+- [axclrtFree](#axclrtFree) and [axclrtIpcMemGetExportKey](#axclrtIpcMemGetExportKey) require the exact base address returned by this function; interior offset addresses are rejected.
 
 #### Remark
 
+- [axclrtMalloc](#axclrtMalloc)
 - [axclrtFree](#axclrtFree)
 - [axclrtMemFlush](#axclrtMemFlush)
 - [axclrtMemInvalidate](#axclrtMemInvalidate)
@@ -448,7 +455,7 @@ AXCL_EXPORT axclError axclrtMemFlush(void *devPtr, size_t size);
 
 | Name | Direction | Description |
 |---|---|---|
-| devPtr | in | Device memory handle at which the range begins. |
+| devPtr | in | Starting Device memory address of the range to flush (base or interior offset). |
 | size | in | Number of bytes to flush. It must be at least 1 and the range must lie within one allocated Device memory block. |
 
 #### Returns
@@ -472,7 +479,7 @@ AXCL_EXPORT axclError axclrtMemFlush(void *devPtr, size_t size);
 
 ### axclrtMemGetAddressRange
 
-Get the base handle and size of an allocation or external registration managed by AXCL runtime.
+Get the base address and size of an allocation or external registration managed by AXCL runtime.
 
 #### Function
 
@@ -484,8 +491,8 @@ AXCL_EXPORT axclError axclrtMemGetAddressRange(void *ptr, void **base, size_t *s
 
 | Name | Direction | Description |
 |---|---|---|
-| ptr | in | Pointer to the beginning or an interior byte of an allocation or registration. Must not be NULL. |
-| base | out | Receives its base handle. Must not be NULL. |
+| ptr | in | Base or interior offset address of a Device memory allocation or registration. Must not be NULL. |
+| base | out | Receives its base address. Must not be NULL. |
 | size | out | Receives its total allocated or registered size in bytes. Must not be NULL. |
 
 #### Returns
@@ -495,9 +502,9 @@ AXCL_EXPORT axclError axclrtMemGetAddressRange(void *ptr, void **base, size_t *s
 
 #### Note
 
-- Accepts both base address and interior slice pointers, returning the same base handle and total size.
-- Only Device memory handles managed by the AXCL runtime are accepted. Fails if `ptr` is not within a live Device allocation or registration, including Host memory allocated by [axclrtMallocHost](#axclrtMallocHost).
-- For external memory registered by [axclrtMemMapDevAddr](#axclrtMemMapDevAddr), returns that registration's base handle and size, even if it describes only a subrange of a Native allocation. Does not recover the original Native allocation base.
+- Accepts both base addresses and interior offset addresses, returning the same base address and total size.
+- Only Device memory addresses managed by the AXCL runtime are accepted. Fails if `ptr` is not within a live Device allocation or registration, including Host memory allocated by [axclrtMallocHost](#axclrtMallocHost).
+- For external memory registered by [axclrtMemMapDevAddr](#axclrtMemMapDevAddr), returns that registration's base address and size, even if it describes only a subrange of a Native allocation. Does not recover the original Native allocation base.
 
 <br>
 
@@ -505,7 +512,7 @@ AXCL_EXPORT axclError axclrtMemGetAddressRange(void *ptr, void **base, size_t *s
 
 ### axclrtMemGetDevAddr
 
-Export underlying device physical and virtual addresses from a device memory handle.
+Export underlying device physical and virtual addresses from a Device memory address.
 
 #### Function
 
@@ -517,7 +524,7 @@ AXCL_EXPORT axclError axclrtMemGetDevAddr(const void *devPtr, uint64_t access_si
 
 | Name | Direction | Description |
 |---|---|---|
-| devPtr | in | Valid device memory pointer (base pointer or interior slice) managed by the AXCL runtime. Must not be NULL. |
+| devPtr | in | Valid Device memory address (base or interior offset) managed by the AXCL runtime. Must not be NULL. |
 | access_size | in | Expected byte span to access. If 0, remaining slice length is exported. Must not exceed the number of bytes from `devPtr` to the end of its allocation or registration. |
 | desc | out | Receives physical/virtual address descriptor. Must not be NULL. |
 
@@ -549,7 +556,7 @@ AXCL_EXPORT axclError axclrtMemInvalidate(void *devPtr, size_t size);
 
 | Name | Direction | Description |
 |---|---|---|
-| devPtr | in | Device memory handle at which the range to invalidate begins. |
+| devPtr | in | Starting Device memory address of the range to invalidate (base or interior offset). |
 | size | in | Number of bytes to process. It must be at least 1 and the range must lie within one allocated Device memory block. |
 
 #### Returns
@@ -573,7 +580,7 @@ AXCL_EXPORT axclError axclrtMemInvalidate(void *devPtr, size_t size);
 
 ### axclrtMemMapDevAddr
 
-Register external device memory (e.g. from Native modules) as a temporary mapped device pointer.
+Register external device memory (e.g. from Native modules) as a Device memory address.
 
 #### Function
 
@@ -586,7 +593,7 @@ AXCL_EXPORT axclError axclrtMemMapDevAddr(const axclrtDevMemDesc *desc, void **d
 | Name | Direction | Description |
 |---|---|---|
 | desc | in | Descriptor describing the interval's Device PA, optional Native Device VA, size, and device ID. Must not be NULL. desc->size and desc->device_pa must be nonzero, desc->flags must be 0, and desc->device_id must identify a device that is active in the calling process. |
-| devPtr | out | Receives the base handle of this registration, whose offset 0 corresponds to desc->device_pa. Pass this exact value to [axclrtMemUnmapDevAddr](#axclrtMemUnmapDevAddr). Must not be NULL. |
+| devPtr | out | Receives the base address of this registration, whose offset 0 corresponds to desc->device_pa. Pass this exact value to [axclrtMemUnmapDevAddr](#axclrtMemUnmapDevAddr). Must not be NULL. |
 
 #### Returns
 
@@ -596,10 +603,10 @@ AXCL_EXPORT axclError axclrtMemMapDevAddr(const axclrtDevMemDesc *desc, void **d
 #### Note
 
 - Registers exactly the supplied interval and preserves its PA and VA. The interval may start at a Native allocation base or an interior byte. No original allocation base lookup or range expansion is performed.
-- device_pa must be a Device PA, such as one returned by a Native API or [axclrtMemGetDevAddr](#axclrtMemGetDevAddr). A device memory handle returned by AXCL passed as device_pa is rejected. device_va is not checked because it is a device-side address.
-- This operation creates a handle only; it neither creates a Native VA mapping nor takes ownership. A Native API's output VA must be preserved when available, and may be 0 when that API provides no VA.
+- device_pa must be a Device PA, such as one returned by a Native API or [axclrtMemGetDevAddr](#axclrtMemGetDevAddr). A Device memory address returned by AXCL passed as device_pa is rejected. device_va is not checked because it is a device-side address.
+- This operation creates a Device memory address only; it neither creates a Native VA mapping nor takes ownership. A Native API's output VA must be preserved when available, and may be 0 when that API provides no VA.
 - The caller must ensure that nonzero PA and VA identify the same byte on the specified device, that the entire interval is backed by valid memory, and that the VA is valid in the consuming Native execution context. Runtime range checks validate the descriptor's numeric bounds, not its Native backing or address correspondence.
-- Keep the Native memory and any Native VA mapping alive until all operations using this handle have completed and this registration is removed. Retain the original Native allocation/mapping handles for Native release.
+- Keep the Native memory and any Native VA mapping alive until all operations using this Device memory address have completed and this registration is removed. Retain the original Native allocation/mapping handles for Native release.
 - Overlapping registrations are allowed. The caller must coordinate all users and retain the backing memory until every registration and Native user has finished; no automatic lifetime tracking is provided.
 
 <br>
@@ -620,7 +627,7 @@ AXCL_EXPORT axclError axclrtMemUnmapDevAddr(void *devPtr);
 
 | Name | Direction | Description |
 |---|---|---|
-| devPtr | in | Base device pointer returned by [axclrtMemMapDevAddr](#axclrtMemMapDevAddr). Must not be NULL. |
+| devPtr | in | Exact base address returned by [axclrtMemMapDevAddr](#axclrtMemMapDevAddr). Must not be NULL. |
 
 #### Returns
 
@@ -629,10 +636,10 @@ AXCL_EXPORT axclError axclrtMemUnmapDevAddr(void *devPtr);
 
 #### Note
 
-- Pass the exact base handle returned by [axclrtMemMapDevAddr](#axclrtMemMapDevAddr), including for a registered subrange. Interior pointers and handles not created by [axclrtMemMapDevAddr](#axclrtMemMapDevAddr), such as those returned by [axclrtMalloc](#axclrtMalloc), are rejected.
-- Fails if the same handle is concurrently being released by another thread.
-- Removes only this registration. Does not free Native memory, unmap a Native VA, or remove other registrations. The caller must first complete operations using this handle, then release Native resources through their matching Native APIs with the original handles after all users of those resources have finished.
-- A device reset removes all registrations on that device. Discard handles obtained before the reset and do not pass them to this function; a later registration may receive a handle with the same value.
+- Pass the exact base address returned by [axclrtMemMapDevAddr](#axclrtMemMapDevAddr), including for a registered subrange. Interior offset addresses and Device memory addresses not created by [axclrtMemMapDevAddr](#axclrtMemMapDevAddr), such as those returned by [axclrtMalloc](#axclrtMalloc), are rejected.
+- Fails if the same Device memory address is concurrently being released by another thread.
+- Removes only this registration. Does not free Native memory, unmap a Native VA, or remove other registrations. The caller must first complete operations using this Device memory address, then release Native resources through their matching Native APIs with the original handles after all users of those resources have finished.
+- A device reset removes all registrations on that device. Discard Device memory addresses obtained before the reset and do not pass them to this function; a later registration may receive a Device memory address with the same value.
 
 <br>
 
@@ -652,8 +659,8 @@ AXCL_EXPORT axclError axclrtMemcmp(const void *devPtr1, const void *devPtr2, siz
 
 | Name | Direction | Description |
 |---|---|---|
-| devPtr1 | in | Address of the first Device memory range. |
-| devPtr2 | in | Address of the second Device memory range. |
+| devPtr1 | in | Starting Device memory address of the first range (base or interior offset). |
+| devPtr2 | in | Starting Device memory address of the second range (base or interior offset). |
 | count | in | Number of bytes to compare. It must be at least 1 and each range must lie within one allocated Device memory block. |
 
 #### Returns
@@ -688,8 +695,8 @@ AXCL_EXPORT axclError axclrtMemcmpAsync(const void *devPtr1, const void *devPtr2
 
 | Name | Direction | Description |
 |---|---|---|
-| devPtr1 | in | Address of the first Device memory range. |
-| devPtr2 | in | Address of the second Device memory range. |
+| devPtr1 | in | Starting Device memory address of the first range (base or interior offset). |
+| devPtr2 | in | Starting Device memory address of the second range (base or interior offset). |
 | count | in | Number of bytes to compare. It must be at least 1 and each range must lie within one allocated Device memory block. |
 | stream | in | Stream that receives the comparison operation. |
 
@@ -728,8 +735,8 @@ AXCL_EXPORT axclError axclrtMemcpy(void *dstPtr, const void *srcPtr, size_t coun
 
 | Name | Direction | Description |
 |---|---|---|
-| dstPtr | in | Destination address interpreted according to `kind`. |
-| srcPtr | in | Source address interpreted according to `kind`. |
+| dstPtr | in | Destination address interpreted according to `kind`, Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
+| srcPtr | in | Source address interpreted according to `kind`, Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
 | count | in | Number of bytes to copy. Must be greater than 0. |
 | kind | in | Copy direction and address types. |
 
@@ -744,6 +751,7 @@ AXCL_EXPORT axclError axclrtMemcpy(void *dstPtr, const void *srcPtr, size_t coun
 - This function supports all [axclrtMemcpyKind](reference/enum.md#axclrtMemcpyKind) values, including Device-to-Device copies within the same device and between different devices.
 - The calling thread must have a current Context, and the source and destination ranges must remain valid until this function returns. All Device memory must belong to the device associated with that Context, except for a Device-to-Device copy between different devices: the current device must then own either the source or the destination, and peer access to the other device must have been enabled with [axclrtDeviceEnablePeerAccess](device_api.md#axclrtDeviceEnablePeerAccess).
 - A Device-to-Device copy between different devices is supported only when both devices are on the same card. A copy between devices on different cards fails, even if peer access has been enabled.
+- A large copy between the Device and Host memory not allocated by [axclrtMallocHost](#axclrtMallocHost) is transferred in parts, so that only a bounded amount of Host memory is pinned at a time. Pass the full length in one call. If the copy fails, the content of the destination range is unspecified.
 
 #### Example
 
@@ -782,9 +790,9 @@ AXCL_EXPORT axclError axclrtMemcpy2d(void *dstPtr, size_t dpitch, const void *sr
 
 | Name | Direction | Description |
 |---|---|---|
-| dstPtr | out | Destination address of the first row, interpreted according to `kind`. |
+| dstPtr | out | Destination address of the first row, interpreted according to `kind`, Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
 | dpitch | in | Bytes between the starts of consecutive destination rows. Must be at least `width`. |
-| srcPtr | in | Source address of the first row, interpreted according to `kind`. |
+| srcPtr | in | Source address of the first row, interpreted according to `kind`, Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
 | spitch | in | Bytes between the starts of consecutive source rows. Must be at least `width`. |
 | width | in | Bytes copied per row. Must be greater than 0. |
 | height | in | Number of rows. Must be greater than 0 and not exceed UINT32_MAX. |
@@ -804,7 +812,7 @@ AXCL_EXPORT axclError axclrtMemcpy2d(void *dstPtr, size_t dpitch, const void *sr
 - Until the copy completes, the CPU must not read or write any part of the Host span, padding included.
 - On devices that are not DMA coherent, which includes every AX8860 local device, a Device-to-Host copy into plain Host memory (for example from malloc) returns AXCL_ERR_COMM_UNSUPPORT, unless both pitches equal `width` or `height` is 1. Use memory from [axclrtMallocHost](#axclrtMallocHost) instead; it works on every device.
 - Many short rows are slower than one contiguous copy of the same size. Merge contiguous rows where possible.
-- Unlike CANN, `width` and `height` have no fixed upper bound other than the UINT32_MAX limit on `height`.
+- `width` and `height` have no fixed upper bound other than the UINT32_MAX limit on `height`.
 
 #### Example
 
@@ -861,9 +869,9 @@ AXCL_EXPORT axclError axclrtMemcpy2dAsync(void *dstPtr, size_t dpitch, const voi
 
 | Name | Direction | Description |
 |---|---|---|
-| dstPtr | out | Destination address of the first row, interpreted according to `kind`. |
+| dstPtr | out | Destination address of the first row, interpreted according to `kind`, Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
 | dpitch | in | Bytes between the starts of consecutive destination rows. Must be at least `width`. |
-| srcPtr | in | Source address of the first row, interpreted according to `kind`. |
+| srcPtr | in | Source address of the first row, interpreted according to `kind`, Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
 | spitch | in | Bytes between the starts of consecutive source rows. Must be at least `width`. |
 | width | in | Bytes copied per row. Must be greater than 0. |
 | height | in | Number of rows. Must be greater than 0 and not exceed UINT32_MAX. |
@@ -879,7 +887,7 @@ AXCL_EXPORT axclError axclrtMemcpy2dAsync(void *dstPtr, size_t dpitch, const voi
 
 - This is an asynchronous function. A successful return means only that the copy was submitted, not that it completed. Errors raised while the copy executes are reported by the next [axclrtSynchronizeStream](stream_api.md#axclrtSynchronizeStream) on `stream`. For example, where [axclrtMemcpy2d](#axclrtMemcpy2d) returns AXCL_ERR_COMM_UNSUPPORT, this function still submits the copy successfully, and the synchronization returns AXCL_ERR_COMM_UNSUPPORT.
 - Supported kinds and memory requirements are the same as for [axclrtMemcpy2d](#axclrtMemcpy2d), except that the Device range must belong to the device associated with `stream`.
-- Unlike CANN, this function returns after submission even when the Host memory is plain memory from malloc. Both memory ranges must stay valid, and the CPU must not access the Host span, padding included, until `stream` is synchronized.
+- This function returns after submission even when the Host memory is plain memory from malloc. Both memory ranges must stay valid, and the CPU must not access the Host span, padding included, until `stream` is synchronized.
 - Copies run in submission order with other tasks on `stream`.
 
 #### Example
@@ -937,8 +945,8 @@ AXCL_EXPORT axclError axclrtMemcpyAsync(void *dstPtr, const void *srcPtr, size_t
 
 | Name | Direction | Description |
 |---|---|---|
-| dstPtr | in | Destination address interpreted according to `kind`. |
-| srcPtr | in | Source address interpreted according to `kind`. |
+| dstPtr | in | Destination address interpreted according to `kind`, Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
+| srcPtr | in | Source address interpreted according to `kind`, Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
 | count | in | Number of bytes to copy. Must be greater than 0. |
 | kind | in | Copy direction and address types. [AXCL_MEMCPY_DEVICE_TO_DEVICE](reference/enum.md#AXCL_MEMCPY_DEVICE_TO_DEVICE) is supported within the same device and between different devices. |
 | stream | in | Stream that receives the copy operation. Must not be NULL. |
@@ -956,6 +964,7 @@ AXCL_EXPORT axclError axclrtMemcpyAsync(void *dstPtr, const void *srcPtr, size_t
 - Copies run in submission order with other tasks on `stream`, including Host-to-Host copies.
 - Any Device memory must belong to the device associated with `stream`, except for a Device-to-Device copy between different devices: the device associated with `stream` must then own either the source or the destination, and peer access from that device to the other device must have been enabled with [axclrtDeviceEnablePeerAccess](device_api.md#axclrtDeviceEnablePeerAccess). All source and destination ranges must remain valid until the copy completes.
 - A Device-to-Device copy between different devices is supported only when both devices are on the same card. A copy between devices on different cards fails, even if peer access has been enabled.
+- A large copy between the Device and Host memory not allocated by [axclrtMallocHost](#axclrtMallocHost) is transferred in parts, so that only a bounded amount of Host memory is pinned at a time. Pass the full length in one call. If the copy fails, the content of the destination range is unspecified.
 
 #### Example
 
@@ -974,7 +983,7 @@ For a complete H2D asynchronous copy, asynchronous inference, D2H asynchronous c
 
 Copy many independent memory segments between Host and Device in one call.
 
-Segment `i` copies `sizes`[i] bytes from `srcs`[i] to `dsts`[i]. `dsts`, `srcs` and `sizes` are three parallel arrays of `numBatches` entries. Where a segment's memory lives is declared by `attrs:` entry `k` applies to segments `attrsIndexes`[k] through `attrsIndexes`[k+1] - 1, and the last entry applies through `numBatches` - 1. For example, with `numBatches` = 8, `attrsIndexes` = {0, 3} and `numAttrs` = 2, `attrs`[0] applies to segments 0-2 and `attrs`[1] to segments 3-7.
+Segment `i` copies `sizes`[i] bytes from `srcs`[i] to `dsts`[i]. `dsts`, `srcs` and `sizes` are three parallel arrays of `numBatches` entries. Where a segment's memory lives is declared by `attrs`, where entry `k` applies to segments `attrsIndexes`[k] through `attrsIndexes`[k+1] - 1, and the last entry applies through `numBatches` - 1. For example, with `numBatches` = 8, `attrsIndexes` = {0, 3} and `numAttrs` = 2, `attrs`[0] applies to segments 0-2 and `attrs`[1] to segments 3-7.
 
 #### Function
 
@@ -986,8 +995,8 @@ AXCL_EXPORT axclError axclrtMemcpyBatch(void **dsts, void **srcs, size_t *sizes,
 
 | Name | Direction | Description |
 |---|---|---|
-| dsts | out | Array of `numBatches` destination addresses. Interpreted per segment according to `attrs`. |
-| srcs | in | Array of `numBatches` source addresses. Interpreted per segment according to `attrs`. |
+| dsts | out | Array of `numBatches` destination addresses, interpreted per segment according to `attrs` (Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side). |
+| srcs | in | Array of `numBatches` source addresses, interpreted per segment according to `attrs` (Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side). |
 | sizes | in | Array of `numBatches` byte counts. A count of 0 skips that segment entirely. |
 | numBatches | in | Number of segments. Must be between 1 and 256. |
 | attrs | in | Array of `numAttrs` location declarations. |
@@ -1040,8 +1049,8 @@ AXCL_EXPORT axclError axclrtMemcpyBatchAsync(void **dsts, void **srcs, size_t *s
 
 | Name | Direction | Description |
 |---|---|---|
-| dsts | out | Array of `numBatches` destination addresses. Interpreted per segment according to `attrs`. |
-| srcs | in | Array of `numBatches` source addresses. Interpreted per segment according to `attrs`. |
+| dsts | out | Array of `numBatches` destination addresses, interpreted per segment according to `attrs` (Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side). |
+| srcs | in | Array of `numBatches` source addresses, interpreted per segment according to `attrs` (Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side). |
 | sizes | in | Array of `numBatches` byte counts. A count of 0 skips that segment entirely. |
 | numBatches | in | Number of segments. Must be between 1 and 256. |
 | attrs | in | Array of `numAttrs` location declarations. |
@@ -1091,7 +1100,7 @@ AXCL_EXPORT axclError axclrtMemset(void *devPtr, uint8_t value, size_t count);
 
 | Name | Direction | Description |
 |---|---|---|
-| devPtr | in | Device memory address at which to begin writing. |
+| devPtr | in | Starting Device memory address to write (base or interior offset). |
 | value | in | Byte value to write. |
 | count | in | Number of bytes to set. It must be at least 1 and the range must lie within one allocated Device memory block. |
 
@@ -1127,7 +1136,7 @@ AXCL_EXPORT axclError axclrtMemsetAsync(void *devPtr, uint8_t value, size_t coun
 
 | Name | Direction | Description |
 |---|---|---|
-| devPtr | in | Device memory address at which to begin writing. |
+| devPtr | in | Starting Device memory address to write (base or interior offset). |
 | value | in | Byte value to write. |
 | count | in | Number of bytes to set. It must be at least 1 and the range must lie within one allocated Device memory block. |
 | stream | in | Stream that receives the operation. |
@@ -1166,7 +1175,7 @@ AXCL_EXPORT axclError axclrtPointerGetAttributes(const void *ptr, axclrtPtrAttri
 
 | Name | Direction | Description |
 |---|---|---|
-| ptr | in | Pointer to the beginning or an interior byte of an allocation. Must not be NULL. |
+| ptr | in | Address to query (Host virtual address, or base or interior address of Device memory). Must not be NULL. |
 | attributes | out | Receives the pointer attributes. Must not be NULL. |
 
 #### Returns
@@ -1176,6 +1185,6 @@ AXCL_EXPORT axclError axclrtPointerGetAttributes(const void *ptr, axclrtPtrAttri
 
 #### Note
 
-- The runtime tracks allocations created in the current process by [axclrtMalloc](#axclrtMalloc), [axclrtMallocCached](#axclrtMallocCached), and [axclrtMallocHost](#axclrtMallocHost), as well as Device memory handles created by [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) and [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey).
+- The runtime tracks allocations created in the current process by [axclrtMalloc](#axclrtMalloc), [axclrtMallocCached](#axclrtMallocCached), and [axclrtMallocHost](#axclrtMallocHost), as well as Device memory addresses created by [axclrtMemMapDevAddr](#axclrtMemMapDevAddr) and [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey).
 - For a tracked allocation, this function returns whether the memory is located on the Host or a Device. The location ID is the virtual device ID of the device that owns the Device memory, or -1 for Host memory. Memory allocated by [axclrtMallocCached](#axclrtMallocCached), or imported via [axclrtIpcMemImportByKey](#axclrtIpcMemImportByKey) from such memory, also has the [AXCL_POINTER_ATTRIBUTE_FLAG_CACHED](reference/enum.md#AXCL_POINTER_ATTRIBUTE_FLAG_CACHED) flag.
 - If `ptr` is not within a tracked allocation, this function still returns [AXCL_SUCC](reference/enum.md#AXCL_SUCC) with location type [AXCL_MEM_LOCATION_TYPE_UNREGISTERED](reference/enum.md#AXCL_MEM_LOCATION_TYPE_UNREGISTERED), location ID -1, and flags set to 0.

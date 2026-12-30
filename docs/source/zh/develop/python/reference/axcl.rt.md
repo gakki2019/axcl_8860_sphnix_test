@@ -35,6 +35,7 @@
 - [axcl.rt.engine_destroy_io_info_v2](#axcl.rt.engine_destroy_io_info_v2): 释放直接通过 C API 获取的原始元数据指针。
 - [axcl.rt.engine_execute_v2](#axcl.rt.engine_execute_v2): 一次 C 调用执行完整的 IO 绑定，无需 CreateIO 或逐个缓冲区的 setter。
 - [axcl.rt.engine_execute_async_v2](#axcl.rt.engine_execute_async_v2): 一次提交完整的 IO 绑定；通过 Stream 同步观察完成情况和错误。
+- [axcl.rt.engine_run_async](#axcl.rt.engine_run_async): 在有序 Runtime Stream 上异步提交模型推理，无需 Engine Context。
 - [axcl.rt.engine_init](#axcl.rt.engine_init): 已废弃的兼容性空实现；Engine 由设备侧 Worker 自动初始化。
 - [axcl.rt.engine_get_vnpu_kind](#axcl.rt.engine_get_vnpu_kind): 获取当前 Context 关联设备上 Engine 的 VNPU 模式。
 - [axcl.rt.engine_finalize](#axcl.rt.engine_finalize): 已废弃的兼容性空实现；Engine 由设备侧 Worker 自动反初始化。
@@ -98,8 +99,8 @@
 - [axcl.rt.transfer_directory](#axcl.rt.transfer_directory): 递归传输单个目录。
 - [axcl.rt.get_mem_info](#axcl.rt.get_mem_info): 获取调用线程当前 Context 关联设备的内存容量快照。
 - [axcl.rt.pointer_get_attributes](#axcl.rt.pointer_get_attributes): 获取内存分配属性。
-- [axcl.rt.malloc](#axcl.rt.malloc): 在调用线程当前 Context 关联的设备上分配物理连续内存。
-- [axcl.rt.malloc_cached](#axcl.rt.malloc_cached): 在当前 Context 关联的设备上分配可缓存的物理连续内存。
+- [axcl.rt.malloc](#axcl.rt.malloc): 在调用线程当前 Context 关联的设备上分配 `size` 字节的非 cached 物理连续线性内存。
+- [axcl.rt.malloc_cached](#axcl.rt.malloc_cached): 在调用线程当前 Context 关联的设备上分配 `size` 字节的 cached 物理连续线性内存。
 - [axcl.rt.free](#axcl.rt.free): 释放 Device 内存。
 - [axcl.rt.mem_flush](#axcl.rt.mem_flush): 将 Device 内存范围内的缓存数据写回 DDR。
 - [axcl.rt.mem_invalidate](#axcl.rt.mem_invalidate): 使 Device 内存范围内的缓存数据失效。
@@ -115,13 +116,13 @@
 - [axcl.rt.memcpy2d_async](#axcl.rt.memcpy2d_async): 向指定 Stream 异步提交 Host 与 Device 内存之间的二维矩形拷贝。
 - [axcl.rt.memcpy_batch](#axcl.rt.memcpy_batch): 通过一次调用在 Host 与 Device 内存之间拷贝多个互相独立的内存段。
 - [axcl.rt.memcpy_batch_async](#axcl.rt.memcpy_batch_async): 向指定 Stream 异步提交一批互相独立的内存拷贝。
-- [axcl.rt.mem_get_address_range](#axcl.rt.mem_get_address_range): 获取 AXCL runtime 管理的分配或外部注册对应的基句柄和大小。
-- [axcl.rt.mem_get_dev_addr](#axcl.rt.mem_get_dev_addr): 从设备内存句柄导出底层设备物理地址和虚拟地址。
-- [axcl.rt.mem_map_dev_addr](#axcl.rt.mem_map_dev_addr): 将外部设备内存注册为临时映射的设备指针。
+- [axcl.rt.mem_get_address_range](#axcl.rt.mem_get_address_range): 获取 AXCL runtime 管理的分配或外部注册对应的设备内存基地址和大小。
+- [axcl.rt.mem_get_dev_addr](#axcl.rt.mem_get_dev_addr): 从设备内存地址导出底层设备物理地址和虚拟地址。
+- [axcl.rt.mem_map_dev_addr](#axcl.rt.mem_map_dev_addr): 将外部设备内存注册为设备内存地址。
 - [axcl.rt.mem_unmap_dev_addr](#axcl.rt.mem_unmap_dev_addr): 注销通过 axclrtMemMapDevAddr 注册的外部设备内存。
 - [axcl.rt.ipc_mem_get_export_key](#axcl.rt.ipc_mem_get_export_key): 为设备内存分配导出 IPC 内存共享密钥。
 - [axcl.rt.ipc_mem_set_import_pid](#axcl.rt.ipc_mem_set_import_pid): 为导出的 IPC 内存密钥设置目标 TGID 白名单。
-- [axcl.rt.ipc_mem_import_by_key](#axcl.rt.ipc_mem_import_by_key): 通过密钥将 IPC 内存句柄导入调用进程。
+- [axcl.rt.ipc_mem_import_by_key](#axcl.rt.ipc_mem_import_by_key): 通过密钥将共享设备内存导入调用进程。
 - [axcl.rt.ipc_mem_close](#axcl.rt.ipc_mem_close): 关闭进程间共享内存密钥。
 - [axcl.rt.create_stream](#axcl.rt.create_stream): 创建 Stream。
 - [axcl.rt.destroy_stream](#axcl.rt.destroy_stream): 销毁由 axclrtCreateStream 创建的 Stream。
@@ -590,7 +591,7 @@ axclError axclrtDestroyContext(axclrtContext context);
 
 #### 2.11.3. 返回值
 
-- `ret`: *int* — 已成功销毁 Context 并释放其设备激活引用。失败。
+- `ret`: *int* — 已成功销毁 Context 并释放其设备激活引用。失败。如果等待默认 Stream 任务期间设备离线，返回 AXCL_ERR_RT_DEVICE_OFFLINE；此时 Context 仍已销毁，无需再次调用。
 
 设备端销毁默认 Stream 或 Context 失败时，返回设备端错误码。若默认 Stream 已销毁而 Context 销毁失败，默认 Stream 不会恢复。
 
@@ -804,7 +805,7 @@ axclError axclrtResetDevice(int32_t deviceId);
 
 #### 2.16.3. 返回值
 
-- `ret`: *int* — 引用计数已递减，或设备已成功释放。失败。
+- `ret`: *int* — 引用计数已递减，或设备已成功释放。失败。如果释放最后一个引用期间设备离线，默认 Stream 中的任务丢失，返回 AXCL_ERR_RT_DEVICE_OFFLINE；此时设备仍已释放，无需再次调用。
 
 #### 2.16.4. 说明
 
@@ -889,7 +890,7 @@ axclError axclrtRegDeviceStateCallback(axclrtDeviceStateCallback callback, void 
 
 #### 2.18.3. 返回值
 
-- `ret`: *int* — 已成功注册、替换或注销回调函数。
+- `ret`: *int* — 已成功注册、替换或注销回调函数。失败。在设备状态回调函数内调用时返回 AXCL_ERR_RT_UNSUPPORT。
 
 #### 2.18.4. 说明
 
@@ -1470,10 +1471,10 @@ ret = axcl.rt.engine_destroy_io_info_v2(io_info)
 
 一次 C 调用执行完整的 IO 绑定，无需 CreateIO 或逐个缓冲区的 setter。
 
-phy_addr 必须为零（或省略）；vir_addr 保存非空的 RT Token VA。
-Host 根据 Token 解析地址、边界和设备归属。
-支持 RT 分配和 IPC 导入；不支持 mem_map_dev_addr Token。
-内存操作需保留 RT 句柄。不要将 Token IO 直接传给 Native Engine。
+phy_addr 必须为零（或省略）；vir_addr 保存非空的设备内存地址（`dev_ptr`）。
+Host 根据该设备内存地址解析地址、边界和设备归属。
+支持 RT 分配和 IPC 导入；不支持通过 `mem_map_dev_addr` 注册的设备内存地址。
+请保留基地址用于内存释放。不要将该描述符直接传给 Native Engine。
 自定义 stride 和 IO 设置必须为零/NULL。缓冲区须保持有效直到返回。
 调用方必须确保所有地址属于默认 Stream 所在设备，且属于有效分配。
 
@@ -1524,8 +1525,8 @@ ret = axcl.rt.engine_execute_v2(model_id, context_id, group, io)
 
 描述数组在返回前已被读取；Device 缓冲区、模型和 Engine Context
 必须保持有效，直到推理完成。
-地址解析期间由输出 Token 提供 cached 标志。RT 持有的内存
-通过 RT 释放。Native 拒绝没有 Device VA 的输出 Token，该错误在
+地址解析期间由输出设备内存地址提供 cached 标志。RT 持有的内存
+通过 RT 释放。Native 拒绝没有 Device VA 的输出设备内存地址，该错误在
 同步时报告。
 需要配套的支持聚合 IO 的 Worker。
 Native RunAsync 只支持单 group 模型。同一 Stream 上的其他命令（例如输出拷贝）会在 Device
@@ -1556,7 +1557,7 @@ axclError axclrtEngineExecuteAsyncV2(uint64_t modelId, uint64_t contextId, uint3
 | model_id | int | 已加载的模型 ID。 |
 | context_id | int | 为 `model_id` 创建的 Engine Context ID。 |
 | group | int | shape 组索引。必须为 0：只支持默认 shape 组。 |
-| io | Unannotated | 带 RT Token 的完整 IO 描述，格式与 engine_execute_v2 相同。 |
+| io | Unannotated | 带设备内存地址的完整 IO 描述，格式与 engine_execute_v2 相同。 |
 | stream | int &#124; None | 接收推理请求的 Stream。传入 None 时使用当前 runtime Context 的默认 Stream，此时用 synchronize_device 等待；synchronize_stream 不接受 None。 |
 
 #### 2.33.3. 返回值
@@ -1765,7 +1766,7 @@ axclError axclrtEngineLoadFromMem(const void *model, uint64_t modelSize, uint64_
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| model | int &#124; None | 包含模型数据的 Device 内存句柄。 |
+| model | int &#124; None | 包含模型数据的设备内存地址。 |
 | model_size | int | 模型数据大小，单位为字节。必须大于 0。 |
 
 #### 2.38.3. 返回值
@@ -2113,7 +2114,7 @@ axclError axclrtEngineGetUsageFromMem(const void *model, uint64_t modelSize, int
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| model | int &#124; None | 包含模型数据的 Device 内存句柄。 |
+| model | int &#124; None | 包含模型数据的设备内存地址。 |
 | model_size | int | 模型数据大小，单位为字节。必须大于 0。 |
 
 #### 2.46.3. 返回值
@@ -2245,7 +2246,7 @@ axclError axclrtEngineGetModelTypeFromMem(const void *model, uint64_t modelSize,
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| model | int &#124; None | 包含模型数据的 Device 内存句柄。 |
+| model | int &#124; None | 包含模型数据的设备内存地址。 |
 | model_size | int | 模型数据大小，单位为字节。必须大于 0。 |
 
 #### 2.49.3. 返回值
@@ -3159,7 +3160,7 @@ axclError axclrtEngineSetInputBufferByIndex(axclrtEngineIO io, uint32_t index, c
 |---|---|---|
 | io | int &#124; None | 有效的 IO 绑定句柄。 |
 | index | int | 输入索引，从 0 开始。 |
-| data_buffer | int &#124; None | 要绑定的 Device 内存句柄。 |
+| data_buffer | int &#124; None | 要绑定的设备内存地址。 |
 | size | int | 绑定缓冲区的大小，单位为字节，必须大于 0。 |
 
 #### 2.70.3. 返回值
@@ -3204,7 +3205,7 @@ axclError axclrtEngineSetOutputBufferByIndex(axclrtEngineIO io, uint32_t index, 
 |---|---|---|
 | io | int &#124; None | 有效的 IO 绑定句柄。 |
 | index | int | 输出索引，从 0 开始。 |
-| data_buffer | int &#124; None | 要绑定的 Device 内存句柄。 |
+| data_buffer | int &#124; None | 要绑定的设备内存地址。 |
 | size | int | 绑定缓冲区的大小，单位为字节，必须大于 0。 |
 
 #### 2.71.3. 返回值
@@ -3249,7 +3250,7 @@ axclError axclrtEngineSetInputBufferByName(axclrtEngineIO io, const char *name, 
 |---|---|---|
 | io | int &#124; None | 有效的 IO 绑定句柄。 |
 | name | str &#124; bytes &#124; None | 输入张量名称。 |
-| data_buffer | int &#124; None | 要绑定的 Device 内存句柄。 |
+| data_buffer | int &#124; None | 要绑定的设备内存地址。 |
 | size | int | 绑定缓冲区的大小，单位为字节，必须大于 0。 |
 
 #### 2.72.3. 返回值
@@ -3294,7 +3295,7 @@ axclError axclrtEngineSetOutputBufferByName(axclrtEngineIO io, const char *name,
 |---|---|---|
 | io | int &#124; None | 有效的 IO 绑定句柄。 |
 | name | str &#124; bytes &#124; None | 输出张量名称。 |
-| data_buffer | int &#124; None | 要绑定的 Device 内存句柄。 |
+| data_buffer | int &#124; None | 要绑定的设备内存地址。 |
 | size | int | 绑定缓冲区的大小，单位为字节，必须大于 0。 |
 
 #### 2.73.3. 返回值
@@ -3342,7 +3343,7 @@ axclError axclrtEngineGetInputBufferByIndex(axclrtEngineIO io, uint32_t index, v
 
 #### 2.74.3. 返回值
 
-- `data_buffer`: *int* — 接收已保存的 Device 内存句柄。
+- `data_buffer`: *int* — 接收已保存的设备内存地址。
 - `size`: *int* — 接收已保存的缓冲区大小，单位为字节。
 - `ret`: *int* — 已成功返回保存的绑定。失败。
 
@@ -3387,7 +3388,7 @@ axclError axclrtEngineGetOutputBufferByIndex(axclrtEngineIO io, uint32_t index, 
 
 #### 2.75.3. 返回值
 
-- `data_buffer`: *int* — 接收已保存的 Device 内存句柄。
+- `data_buffer`: *int* — 接收已保存的设备内存地址。
 - `size`: *int* — 接收已保存的缓冲区大小，单位为字节。
 - `ret`: *int* — 已成功返回保存的绑定。失败。
 
@@ -3432,7 +3433,7 @@ axclError axclrtEngineGetInputBufferByName(axclrtEngineIO io, const char *name, 
 
 #### 2.76.3. 返回值
 
-- `data_buffer`: *int* — 接收已保存的 Device 内存句柄。
+- `data_buffer`: *int* — 接收已保存的设备内存地址。
 - `size`: *int* — 接收已保存的缓冲区大小，单位为字节。
 - `ret`: *int* — 已成功返回保存的绑定。失败。
 
@@ -3477,7 +3478,7 @@ axclError axclrtEngineGetOutputBufferByName(axclrtEngineIO io, const char *name,
 
 #### 2.77.3. 返回值
 
-- `data_buffer`: *int* — 接收已保存的 Device 内存句柄。
+- `data_buffer`: *int* — 接收已保存的设备内存地址。
 - `size`: *int* — 接收已保存的缓冲区大小，单位为字节。
 - `ret`: *int* — 已成功返回保存的绑定。失败。
 
@@ -3585,7 +3586,7 @@ context_id, ret = axcl.rt.engine_create_context(model_id)
 
 在当前 runtime Context 的默认 Stream 上同步执行模型推理。
 
-通过 `axcl.rt.mem_map_dev_addr` 登记的缓冲区，在通过 Host 对物理地址、登记范围和设备归属的检查后，可以绑定为输入或输出。登记句柄和底层内存必须保持有效，直到函数返回。迁移到 [axcl.rt.engine_execute_v2](#axcl.rt.engine_execute_v2) 或 [axcl.rt.engine_execute_async_v2](#axcl.rt.engine_execute_async_v2) 时，请使用 Runtime 分配或通过 IPC 导入的缓冲区。由于外部登记的缓冲区缓存属性未知，两个 V2 接口都会在 Host 侧拒绝这类句柄。
+通过 `axcl.rt.mem_map_dev_addr` 登记的缓冲区，在通过 Host 对物理地址、登记范围和设备归属的检查后，可以绑定为输入或输出。登记和底层内存必须保持有效，直到函数返回。迁移到 [axcl.rt.engine_execute_v2](#axcl.rt.engine_execute_v2) 或 [axcl.rt.engine_execute_async_v2](#axcl.rt.engine_execute_async_v2) 时，请使用 Runtime 分配或通过 IPC 导入的缓冲区。由于外部登记的缓冲区缓存属性未知，两个 V2 接口都会在 Host 侧拒绝这类外部登记。
 
 #### 2.80.1. 函数
 
@@ -3833,6 +3834,10 @@ axclError axclrtStreamWaitEvent(axclrtStream stream, axclrtEvent event);
 
 返回类型：`int`。
 
+:::{note}
+- 对于 IPC Event，单个进程同一时刻至少可等待 1024 条不同的未完成记录（Stream 等待点与 Host 同步合并计数）；超出设备可同时跟踪的等待数量时返回 `AXCL_ERR_RT_BUSY`，且不插入等待点。
+:::
+
 #### 2.85.5. 示例
 
 ```python
@@ -4004,6 +4009,12 @@ axclError axclrtCreateEventWithFlags(axclrtEvent *event, uint32_t flags);
 #### 2.89.4. 说明
 
 返回类型：`tuple[int, int]`。
+
+:::{note}
+- 单个进程在同一设备上最多同时持有 1024 个未销毁的 Event，超出时返回 `AXCL_ERR_RT_CREATE_EVENT`。
+- 同一设备上的所有进程合计最多持有 4096 个 IPC Event（同一 Event 被多次导入只计 1 个）和 65536 条活跃 IPC 记录（含未完成的记录，以及各 IPC Event 保留的最近一次记录）。
+- 新建 IPC Event 时，若设备侧资源暂时不足（包括 4096 个名额已全部占用），返回 `AXCL_ERR_RT_BUSY`，可在销毁不再使用的 Event 或已提交任务完成后重试；若设备内存不足，返回 `AXCL_ERR_RT_NO_MEMORY`。
+:::
 
 #### 2.89.5. 示例
 
@@ -4256,7 +4267,7 @@ axclError axclrtPointerGetAttributes(const void *ptr, axclrtPtrAttributes *attri
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| ptr | int &#124; None | 已分配内存起始位置或内部任意字节的地址。不得为 None。 |
+| ptr | int &#124; None | 待查询的内存地址（Host 虚拟地址，或设备内存基地址/块内偏移地址）。不得为 None。 |
 
 #### 2.95.3. 返回值
 
@@ -4279,7 +4290,11 @@ attributes, ret = axcl.rt.pointer_get_attributes(ptr)
 
 ### 2.96. axcl.rt.malloc
 
-在调用线程当前 Context 关联的设备上分配物理连续内存。
+在调用线程当前 Context 关联的设备上分配 `size` 字节的非 cached 物理连续线性内存。
+
+本接口分配的内存不带 cache（非 cached），Device CPU 与 NPU / DMA 之间无需用户维护 cache 一致性。本接口与 `axcl.rt.malloc_cached` 返回同一种设备内存地址，区别仅在于本接口分配的是非 cached 内存，而 `axcl.rt.malloc_cached` 分配的是 cached 内存，需要按需维护 cache 一致性。
+
+`dev_ptr` 是由 AXCL runtime 管理的设备内存地址，仅可用于 AXCL API，支持在本次分配范围内进行字节偏移运算（如 `dev_ptr + offset`）。它不可在 Host 侧解引用，也不是 Device 物理地址（Device PA）或 Device 虚拟地址（Device VA）；如需底层 Device PA / VA，请通过 `axcl.rt.mem_get_dev_addr` 获取。调用 `axcl.rt.free` 和 `axcl.rt.ipc_mem_get_export_key` 时必须传入本接口返回的基地址，块内偏移地址会被拒绝。
 
 #### 2.96.1. 函数
 
@@ -4304,7 +4319,7 @@ axclError axclrtMalloc(void **devPtr, size_t size, axclrtMemMallocPolicy policy)
 
 #### 2.96.3. 返回值
 
-- `dev_ptr`: *int* — 成功时接收表示 Device 内存的不透明句柄。
+- `dev_ptr`: *int* — 成功时接收已分配内存的设备内存基地址。
 - `ret`: *int* — Device 内存已成功分配。失败。
 
 #### 2.96.4. 说明
@@ -4323,7 +4338,11 @@ dev_ptr, ret = axcl.rt.malloc(size, policy)
 
 ### 2.97. axcl.rt.malloc_cached
 
-在当前 Context 关联的设备上分配可缓存的物理连续内存。
+在调用线程当前 Context 关联的设备上分配 `size` 字节的 cached 物理连续线性内存。
+
+本接口分配的内存带 cache。在 Device CPU 与 NPU / DMA 等硬件之间共享数据时，需要调用方按需使用 `axcl.rt.mem_flush` 和 `axcl.rt.mem_invalidate` 维护 cache 一致性。
+
+本接口与 `axcl.rt.malloc` 返回同一种设备内存地址，寻址规则相同（支持块内字节偏移运算、不可在 Host 侧解引用、不是 Device PA 或 Device VA、调用 `axcl.rt.free` 和 `axcl.rt.ipc_mem_get_export_key` 时必须传入基地址）。本接口分配的内存带有 `AXCL_POINTER_ATTRIBUTE_FLAG_CACHED` 标志（可通过 `axcl.rt.pointer_get_attributes` 查询），而 `axcl.rt.malloc` 分配的是非 cached 内存。
 
 #### 2.97.1. 函数
 
@@ -4348,7 +4367,7 @@ axclError axclrtMallocCached(void **devPtr, size_t size, axclrtMemMallocPolicy p
 
 #### 2.97.3. 返回值
 
-- `dev_ptr`: *int* — 成功时接收表示可缓存 Device 内存的不透明句柄。
+- `dev_ptr`: *int* — 成功时接收已分配 cached 内存的设备内存基地址。
 - `ret`: *int* — Device 内存已成功分配。失败。
 
 #### 2.97.4. 说明
@@ -4387,7 +4406,7 @@ axclError axclrtFree(void *devPtr);
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dev_ptr | int &#124; None | axclrtMalloc、axclrtMallocCached 返回的或通过 axclrtIpcMemImportByKey 导入的 Device 内存基地址。 |
+| dev_ptr | int &#124; None | axclrtMalloc、axclrtMallocCached 返回的或通过 axclrtIpcMemImportByKey 导入的设备内存基地址。 |
 
 #### 2.98.3. 返回值
 
@@ -4429,7 +4448,7 @@ axclError axclrtMemFlush(void *devPtr, size_t size);
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dev_ptr | int &#124; None | 范围起始处的 Device 内存句柄。 |
+| dev_ptr | int &#124; None | 要刷新范围的起始设备内存地址（基地址或块内偏移地址）。 |
 | size | int | 要刷新的字节数，至少为 1，且范围必须位于同一块已分配的 Device 内存内。 |
 
 #### 2.99.3. 返回值
@@ -4472,7 +4491,7 @@ axclError axclrtMemInvalidate(void *devPtr, size_t size);
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dev_ptr | int &#124; None | 待失效范围起始处的 Device 内存句柄。 |
+| dev_ptr | int &#124; None | 待失效范围起始处的设备内存地址（基地址或块内偏移地址）。 |
 | size | int | 要处理的字节数，至少为 1，且范围必须位于同一块已分配的 Device 内存内。 |
 
 #### 2.100.3. 返回值
@@ -4600,7 +4619,7 @@ axclError axclrtMemset(void *devPtr, uint8_t value, size_t count);
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dev_ptr | int &#124; None | 开始写入的 Device 内存地址。 |
+| dev_ptr | int &#124; None | 开始写入的设备内存地址（基地址或块内偏移地址）。 |
 | value | int | 要写入的字节值。 |
 | count | int | 要设置的字节数，至少为 1，且范围必须位于同一块已分配的 Device 内存内。 |
 
@@ -4644,8 +4663,8 @@ axclError axclrtMemcpy(void *dstPtr, const void *srcPtr, size_t count, axclrtMem
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dst_ptr | int &#124; None | 目标地址，按 `kind` 解释。 |
-| src_ptr | int &#124; None | 源地址，按 `kind` 解释。 |
+| dst_ptr | int &#124; None | 目标地址，按 `kind` 解释：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
+| src_ptr | int &#124; None | 源地址，按 `kind` 解释：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | count | int | 要拷贝的字节数。必须大于 0。 |
 | kind | int | 拷贝方向和地址类型。 |
 
@@ -4689,8 +4708,8 @@ axclError axclrtMemcmp(const void *devPtr1, const void *devPtr2, size_t count);
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dev_ptr1 | int &#124; None | 第一个 Device 内存范围的地址。 |
-| dev_ptr2 | int &#124; None | 第二个 Device 内存范围的地址。 |
+| dev_ptr1 | int &#124; None | 第一个设备内存范围的起始地址（基地址或块内偏移地址）。 |
+| dev_ptr2 | int &#124; None | 第二个设备内存范围的起始地址（基地址或块内偏移地址）。 |
 | count | int | 要比较的字节数，至少为 1，且每个范围都必须位于一块已分配的 Device 内存内。 |
 
 #### 2.105.3. 返回值
@@ -4735,7 +4754,7 @@ axclError axclrtMemsetAsync(void *devPtr, uint8_t value, size_t count, axclrtStr
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dev_ptr | int &#124; None | 开始写入的 Device 内存地址。 |
+| dev_ptr | int &#124; None | 开始写入的设备内存地址（基地址或块内偏移地址）。 |
 | value | int | 要写入的字节值。 |
 | count | int | 要设置的字节数，至少为 1，且范围必须位于同一块已分配的 Device 内存内。 |
 | stream | int &#124; None | 接收操作的 Stream。 |
@@ -4782,8 +4801,8 @@ axclError axclrtMemcpyAsync(void *dstPtr, const void *srcPtr, size_t count, axcl
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dst_ptr | int &#124; None | 目标地址，按 `kind` 解释。 |
-| src_ptr | int &#124; None | 源地址，按 `kind` 解释。 |
+| dst_ptr | int &#124; None | 目标地址，按 `kind` 解释：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
+| src_ptr | int &#124; None | 源地址，按 `kind` 解释：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | count | int | 要拷贝的字节数。必须大于 0。 |
 | kind | int | 拷贝方向和地址类型。AXCL_MEMCPY_DEVICE_TO_DEVICE 支持同一设备内以及同一卡内不同设备之间的拷贝。 |
 | stream | int &#124; None | 接收拷贝操作的 Stream。 |
@@ -4830,8 +4849,8 @@ axclError axclrtMemcmpAsync(const void *devPtr1, const void *devPtr2, size_t cou
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dev_ptr1 | int &#124; None | 第一个 Device 内存范围的地址。 |
-| dev_ptr2 | int &#124; None | 第二个 Device 内存范围的地址。 |
+| dev_ptr1 | int &#124; None | 第一个设备内存范围的起始地址（基地址或块内偏移地址）。 |
+| dev_ptr2 | int &#124; None | 第二个设备内存范围的起始地址（基地址或块内偏移地址）。 |
 | count | int | 要比较的字节数，至少为 1，且每个范围都必须位于一块已分配的 Device 内存内。 |
 | stream | int &#124; None | 接收比较操作的 Stream。 |
 
@@ -4875,9 +4894,9 @@ axclError axclrtMemcpy2d(void *dstPtr, size_t dpitch, const void *srcPtr, size_t
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dst_ptr | int &#124; None | 目标矩形第一行的地址，其含义由 `kind` 决定。 |
+| dst_ptr | int &#124; None | 目标矩形第一行的地址，其含义由 `kind` 决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | dpitch | int | 目标内存中相邻两行起始地址之间的字节数，不能小于 `width`。 |
-| src_ptr | int &#124; None | 源矩形第一行的地址，其含义由 `kind` 决定。 |
+| src_ptr | int &#124; None | 源矩形第一行的地址，其含义由 `kind` 决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | spitch | int | 源内存中相邻两行起始地址之间的字节数，不能小于 `width`。 |
 | width | int | 每行拷贝的字节数，必须大于 0。 |
 | height | int | 拷贝的行数，必须大于 0，且不超过 UINT32_MAX。 |
@@ -4935,9 +4954,9 @@ axclError axclrtMemcpy2dAsync(void *dstPtr, size_t dpitch, const void *srcPtr, s
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dst_ptr | int &#124; None | 目标矩形第一行的地址，其含义由 `kind` 决定。 |
+| dst_ptr | int &#124; None | 目标矩形第一行的地址，其含义由 `kind` 决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | dpitch | int | 目标内存中相邻两行起始地址之间的字节数，不能小于 `width`。 |
-| src_ptr | int &#124; None | 源矩形第一行的地址，其含义由 `kind` 决定。 |
+| src_ptr | int &#124; None | 源矩形第一行的地址，其含义由 `kind` 决定：Host 侧为 Host 虚拟地址，Device 侧为设备内存地址（基地址或块内偏移地址）。 |
 | spitch | int | 源内存中相邻两行起始地址之间的字节数，不能小于 `width`。 |
 | width | int | 每行拷贝的字节数，必须大于 0。 |
 | height | int | 拷贝的行数，必须大于 0，且不超过 UINT32_MAX。 |
@@ -4996,8 +5015,8 @@ axclError axclrtMemcpyBatch(void **dsts, void **srcs, size_t *sizes, size_t numB
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dsts | Unannotated | `num_batches` 个目标地址：列表、ctypes 数组，或其地址。 |
-| srcs | Unannotated | `num_batches` 个源地址：列表、ctypes 数组，或其地址。 |
+| dsts | Unannotated | `num_batches` 个目标地址（Host 侧为 Host 虚拟地址，Device 侧为设备内存地址）：列表、ctypes 数组，或其地址。 |
+| srcs | Unannotated | `num_batches` 个源地址（Host 侧为 Host 虚拟地址，Device 侧为设备内存地址）：列表、ctypes 数组，或其地址。 |
 | sizes | Unannotated | `num_batches` 个字节数。某一项为 0 表示完全跳过该段。 |
 | num_batches | int | 分段数，取值范围 1 ~ 256。 |
 | attrs | Unannotated | `num_attrs` 条内存位置声明，每条是 `axclrtMemcpyBatchAttr` 或 dict。 |
@@ -5068,8 +5087,8 @@ axclError axclrtMemcpyBatchAsync(void **dsts, void **srcs, size_t *sizes, size_t
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dsts | Unannotated | `num_batches` 个目标地址：列表、ctypes 数组，或其地址。 |
-| srcs | Unannotated | `num_batches` 个源地址：列表、ctypes 数组，或其地址。 |
+| dsts | Unannotated | `num_batches` 个目标地址（Host 侧为 Host 虚拟地址，Device 侧为设备内存地址）：列表、ctypes 数组，或其地址。 |
+| srcs | Unannotated | `num_batches` 个源地址（Host 侧为 Host 虚拟地址，Device 侧为设备内存地址）：列表、ctypes 数组，或其地址。 |
 | sizes | Unannotated | `num_batches` 个字节数。某一项为 0 表示完全跳过该段。 |
 | num_batches | int | 分段数，取值范围 1 ~ 256。 |
 | attrs | Unannotated | `num_attrs` 条内存位置声明，每条是 `axclrtMemcpyBatchAttr` 或 dict。 |
@@ -5112,7 +5131,7 @@ ret = axcl.rt.synchronize_stream(stream)
 
 ### 2.113. axcl.rt.mem_get_address_range
 
-获取 AXCL runtime 管理的分配或外部注册对应的基句柄和大小。
+获取 AXCL runtime 管理的分配或外部注册对应的设备内存基地址和大小。
 
 #### 2.113.1. 函数
 
@@ -5132,11 +5151,11 @@ axclError axclrtMemGetAddressRange(void *ptr, void **base, size_t *size);
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| ptr | int &#124; None | 分配或注册的起始位置或内部任意字节的地址。 |
+| ptr | int &#124; None | 设备内存分配或注册的基地址或块内偏移地址。 |
 
 #### 2.113.3. 返回值
 
-- `base`: *int* — 接收其基句柄。
+- `base`: *int* — 接收其基地址。
 - `size`: *int* — 接收其总分配或注册大小，单位为字节。
 - `ret`: *int* — 已成功返回基地址和大小。失败。
 
@@ -5156,7 +5175,7 @@ base, size, ret = axcl.rt.mem_get_address_range(ptr)
 
 ### 2.114. axcl.rt.mem_get_dev_addr
 
-从设备内存句柄导出底层设备物理地址和虚拟地址。
+从设备内存地址导出底层设备物理地址和虚拟地址。
 
 #### 2.114.1. 函数
 
@@ -5176,7 +5195,7 @@ axclError axclrtMemGetDevAddr(const void *devPtr, uint64_t access_size, axclrtDe
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dev_ptr | int &#124; None | 由 AXCL runtime 管理的有效设备内存句柄（基句柄或内部切片）。 |
+| dev_ptr | int &#124; None | 由 AXCL runtime 管理的有效设备内存地址（基地址或块内偏移地址）。 |
 | access_size | int | 预期访问的字节跨度。为 0 时导出剩余切片长度。不得超过从 `dev_ptr` 到其分配或注册末尾的字节数。默认值：`0`。 |
 
 #### 2.114.3. 返回值
@@ -5200,7 +5219,7 @@ desc, ret = axcl.rt.mem_get_dev_addr(dev_ptr, access_size)
 
 ### 2.115. axcl.rt.mem_map_dev_addr
 
-将外部设备内存注册为临时映射的设备指针。
+将外部设备内存注册为设备内存地址。
 
 #### 2.115.1. 函数
 
@@ -5224,7 +5243,7 @@ axclError axclrtMemMapDevAddr(const axclrtDevMemDesc *desc, void **devPtr);
 
 #### 2.115.3. 返回值
 
-- `dev_ptr`: *int* — 接收此注册的基句柄，其偏移 0 对应 `device_pa`。将该值原样传给 axclrtMemUnmapDevAddr。
+- `dev_ptr`: *int* — 接收此注册的基地址，其偏移 0 对应 `device_pa`。将该值原样传给 axclrtMemUnmapDevAddr。
 - `ret`: *int* — 已成功注册外部设备内存。失败。
 
 #### 2.115.4. 说明
@@ -5263,7 +5282,7 @@ axclError axclrtMemUnmapDevAddr(void *devPtr);
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| dev_ptr | int &#124; None | axclrtMemMapDevAddr 返回的设备基指针。不得为 None。 |
+| dev_ptr | int &#124; None | axclrtMemMapDevAddr 返回的设备内存基地址。不得为 None。 |
 
 #### 2.116.3. 返回值
 
@@ -5374,7 +5393,7 @@ ret = axcl.rt.ipc_mem_set_import_pid(key, [tgid], 1)
 
 ### 2.119. axcl.rt.ipc_mem_import_by_key
 
-通过密钥将 IPC 内存句柄导入调用进程。
+通过密钥将共享设备内存导入调用进程。
 
 #### 2.119.1. 函数
 
@@ -5398,8 +5417,8 @@ axclError axclrtIpcMemImportByKey(void **devPtr, const char *key);
 
 #### 2.119.3. 返回值
 
-- `dev_ptr`: *int* — 接收调用者地址空间中导入的设备内存句柄。
-- `ret`: *int* — 已导入共享设备内存并返回其句柄。失败。
+- `dev_ptr`: *int* — 接收调用者地址空间中导入的设备内存基地址。
+- `ret`: *int* — 已导入共享设备内存并返回其基地址。失败。
 
 #### 2.119.4. 说明
 
@@ -5524,7 +5543,7 @@ axclError axclrtDestroyStream(axclrtStream stream);
 
 #### 2.122.3. 返回值
 
-- `ret`: *int* — Stream 已成功同步并销毁。失败。
+- `ret`: *int* — Stream 已成功同步并销毁。失败。如果等待任务期间设备离线，返回 AXCL_ERR_RT_DEVICE_OFFLINE；此时 Stream 仍已释放，无需再次调用。
 
 设备端销毁 Stream 失败时，返回设备端错误码。
 
@@ -5958,7 +5977,7 @@ axclError axclrtIpcOpenEventHandle(axclrtIpcEventHandle handle, axclrtEvent *eve
 
 - `(event, ret)`. 仅在 ret 为 AXCL_SUCC 时使用本地 Event，使用完毕后销毁。
 
-选择与生产者相同的 Device，并在本进程创建消费者 Stream。初始化阶段按 `axcl.sample.ipcevent` 中的顺序各 Open 一次；导入方也可对导入的 Event 执行 Record，创建方直接使用原有句柄等待，无需重新 Get/Open。销毁任意一端的 Event 均不影响对端已有引用或已接受的等待。最后一个 Event 引用关闭后，Open 会失败，应在此前完成导入。
+选择与生产者相同的 Device，并在本进程创建消费者 Stream。初始化阶段按 `axcl.sample.ipcevent` 中的顺序各 Open 一次；导入方也可对导入的 Event 执行 Record，创建方直接使用原有句柄等待，无需重新 Get/Open。销毁任意一端的 Event 均不影响对端已有引用或已接受的等待。最后一个 Event 引用关闭后，Open 会失败，应在此前完成导入。每次导入均计入本进程的 1024 个 Event 上限（达到本进程上限时返回 `AXCL_ERR_RT_CREATE_EVENT`，设备侧资源暂时不足时返回 `AXCL_ERR_RT_BUSY`，设备内存不足时返回 `AXCL_ERR_RT_NO_MEMORY`），导入不占用设备级 4096 个 IPC Event 名额。
 
 #### 2.132.4. 说明
 
@@ -6010,4 +6029,51 @@ Worker 在 [`engine_unload`](#axcl.rt.engine_unload) 中成功销毁模型句柄
 
 ```python
 model_id, ret = axcl.rt.engine_load_from_host_mem(model, model_size)
+```
+
+<br>
+
+<a id="axcl.rt.engine_run_async"></a>
+
+### 2.134. axcl.rt.engine_run_async
+
+在有序 Runtime Stream 上异步提交模型推理，无需 Engine Context。
+
+Worker 会在某个 `stream` 首次调用时延迟创建并按 1:1 绑定 Native Engine Stream，旧接口与仅内存操作的 Stream 不受影响。不要在同一个 Stream 上混用 `engine_run_async` 与旧的基于 Context 的调用（`engine_execute_async_v2`）；在销毁对应 Context 或释放设备前，必须通过 `destroy_stream` 销毁所有使用过 `engine_run_async` 的 Stream。描述符（`io` 和 `options`）在函数返回前完成序列化，返回后即可复用；Device 缓冲区和 `model_id` 必须在 Stream 完成同步前保持有效。
+
+#### 2.134.1. 函数
+
+**Python 调用**
+
+```python
+ret = axcl.rt.engine_run_async(model_id, io, options=None, stream=None)
+```
+
+**C++ 原型**
+
+```cpp
+axclError axclrtEngineRunAsync(uint64_t modelId, const AX_ENGINE_IO_T *io, const axclrtEngineStreamRunOptions *options, axclrtStream stream);
+```
+
+#### 2.134.2. 参数
+
+| 名称 | 类型 | 说明 |
+|---|---|---|
+| model_id | int | 已加载的模型 ID。 |
+| io | Unannotated | 带设备内存地址（`phy_addr=0`）的完整 IO 描述，格式与 `engine_execute_v2` 相同。 |
+| options | Unannotated | 可选的单次提交属性与 shape group 选项：传入 `None` 使用默认值（group 0、输入 READ、输出 WRITE、内存属性由设备内存地址自动解析），也可传入字典、`axclrtEngineStreamRunOptions` 或指向该结构体的指针。默认值：`None`。 |
+| stream | int &#124; None | 由 `create_stream` 创建的显式 Runtime Stream（不能为 `None`）。默认值：`None`。 |
+
+#### 2.134.3. 返回值
+
+- `ret`: *int* — 推理请求已异步提交。失败。
+
+#### 2.134.4. 说明
+
+返回类型：`int`。
+
+#### 2.134.5. 示例
+
+```python
+ret = axcl.rt.engine_run_async(model_id, io, None, stream)
 ```

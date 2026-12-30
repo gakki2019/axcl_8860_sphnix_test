@@ -84,7 +84,7 @@ make ARCH=arm64 \
 
 ```{note}
 - A relative `KERNEL_DIR` is resolved against the directory where `make` runs.
-- `<kernel>` in the output path is read from `$(KERNEL_DIR)/include/config/kernel.release`; if the file does not exist, `uname -r` is used.
+- `<kernel>` in the output path is read from `$(KERNEL_DIR)/include/config/kernel.release`; if the file is missing or empty, builds use `uname -r`, while `clean` and `distclean` remove build outputs for all kernel versions of that architecture.
 - You can also run `make` in a single module directory under `axcl/drv/src/`. The modules it depends on must already be built for the same `<arch>-<kernel>`, because it links against their `Module.symvers` under `axcl/drv/build/out/`. For example, `ax_comm` needs `ax_pcieh_core` and `ax_pcieh_xfer`. `distclean` is only available in `axcl/drv/build` and `axcl/drv/src`.
 - The relative depth to the kernel build output differs per module directory (for example, `axcl/drv/src/comm` is two levels shallower than `axcl/drv/src/pcie/host/core`). Prefer an absolute `KERNEL_DIR` so the same value works in any module directory.
 ```

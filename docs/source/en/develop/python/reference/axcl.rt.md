@@ -103,8 +103,8 @@
 - [axcl.rt.transfer_directory](#axcl.rt.transfer_directory): Recursively transfer one directory.
 - [axcl.rt.get_mem_info](#axcl.rt.get_mem_info): Get a snapshot of memory capacity on the device associated with the calling thread's current Context.
 - [axcl.rt.pointer_get_attributes](#axcl.rt.pointer_get_attributes): Get memory allocation attributes.
-- [axcl.rt.malloc](#axcl.rt.malloc): Allocate physically contiguous memory on the device associated with the calling thread's current Context.
-- [axcl.rt.malloc_cached](#axcl.rt.malloc_cached): Allocate cached, physically contiguous memory on the device associated with the current Context.
+- [axcl.rt.malloc](#axcl.rt.malloc): Allocate `size` bytes of non-cached, physically contiguous linear memory on the device associated with the calling thread's current Context.
+- [axcl.rt.malloc_cached](#axcl.rt.malloc_cached): Allocate `size` bytes of cached, physically contiguous linear memory on the device associated with the calling thread's current Context.
 - [axcl.rt.free](#axcl.rt.free): Free Device memory.
 - [axcl.rt.mem_flush](#axcl.rt.mem_flush): Write cached data for a Device memory range back to DDR.
 - [axcl.rt.mem_invalidate](#axcl.rt.mem_invalidate): Invalidate cached data for a Device memory range.
@@ -120,13 +120,13 @@
 - [axcl.rt.memcpy2d_async](#axcl.rt.memcpy2d_async): Asynchronously submit a 2D rectangle copy between Host and Device memory to a specified Stream.
 - [axcl.rt.memcpy_batch](#axcl.rt.memcpy_batch): Copy many independent memory segments between Host and Device in one call.
 - [axcl.rt.memcpy_batch_async](#axcl.rt.memcpy_batch_async): Asynchronously submit a batch of independent memory copies to a specified Stream.
-- [axcl.rt.mem_get_address_range](#axcl.rt.mem_get_address_range): Get the base handle and size of an allocation or external registration managed by AXCL runtime.
-- [axcl.rt.mem_get_dev_addr](#axcl.rt.mem_get_dev_addr): Export underlying device physical and virtual addresses from a device memory handle.
-- [axcl.rt.mem_map_dev_addr](#axcl.rt.mem_map_dev_addr): Register external device memory as a temporary mapped device pointer.
+- [axcl.rt.mem_get_address_range](#axcl.rt.mem_get_address_range): Get the base address and size of an allocation or external registration managed by AXCL runtime.
+- [axcl.rt.mem_get_dev_addr](#axcl.rt.mem_get_dev_addr): Export underlying device physical and virtual addresses from a Device memory address.
+- [axcl.rt.mem_map_dev_addr](#axcl.rt.mem_map_dev_addr): Register external device memory as a Device memory address.
 - [axcl.rt.mem_unmap_dev_addr](#axcl.rt.mem_unmap_dev_addr): Unregister an external device memory registered via axclrtMemMapDevAddr.
 - [axcl.rt.ipc_mem_get_export_key](#axcl.rt.ipc_mem_get_export_key): Export an IPC memory sharing key for a device memory allocation.
 - [axcl.rt.ipc_mem_set_import_pid](#axcl.rt.ipc_mem_set_import_pid): Set target TGID whitelist for an exported IPC memory key.
-- [axcl.rt.ipc_mem_import_by_key](#axcl.rt.ipc_mem_import_by_key): Import an IPC memory handle into the calling process by key.
+- [axcl.rt.ipc_mem_import_by_key](#axcl.rt.ipc_mem_import_by_key): Import shared device memory into the calling process by key.
 - [axcl.rt.ipc_mem_close](#axcl.rt.ipc_mem_close): Close an inter-process shared memory key.
 - [axcl.rt.create_stream](#axcl.rt.create_stream): Create a Stream.
 - [axcl.rt.destroy_stream](#axcl.rt.destroy_stream): Destroy a Stream created by axclrtCreateStream.
@@ -591,7 +591,7 @@ axclError axclrtDestroyContext(axclrtContext context);
 
 #### 2.11.3. Returns
 
-- `ret`: *int* — The Context was destroyed and its device activation reference was released successfully. Failure.
+- `ret`: *int* — The Context was destroyed and its device activation reference was released successfully. Failure. Returns AXCL_ERR_RT_DEVICE_OFFLINE if the device goes offline while waiting for the work of the default Stream; the Context is destroyed all the same, so do not call again.
 
 If the device reports a failure while destroying the default Stream or the Context, return that error.
 If Context destruction fails after its default Stream has been destroyed, the default Stream is not restored.
@@ -806,7 +806,7 @@ axclError axclrtResetDevice(int32_t deviceId);
 
 #### 2.16.3. Returns
 
-- `ret`: *int* — The reference count was decremented, or the device was released successfully. Failure.
+- `ret`: *int* — The reference count was decremented, or the device was released successfully. Failure. Returns AXCL_ERR_RT_DEVICE_OFFLINE if the device goes offline while the final reference is released and the work in the default Stream is lost; the device is released all the same, so do not call again.
 
 #### 2.16.4. Note
 
@@ -891,7 +891,7 @@ axclError axclrtRegDeviceStateCallback(axclrtDeviceStateCallback callback, void 
 
 #### 2.18.3. Returns
 
-- `ret`: *int* — The callback was registered, replaced, or unregistered successfully.
+- `ret`: *int* — The callback was registered, replaced, or unregistered successfully. Failure. Returns AXCL_ERR_RT_UNSUPPORT if called from inside the device state callback.
 
 #### 2.18.4. Note
 
@@ -1475,10 +1475,10 @@ ret = axcl.rt.engine_destroy_io_info_v2(io_info)
 
 Execute complete IO bindings in one C call, without CreateIO or per-buffer setters.
 
-phy_addr must be zero (or omitted); vir_addr holds a nonnull RT Token VA.
-Host resolves addresses, bounds and device ownership from the Token.
-Supports RT allocations and IPC imports; mem_map_dev_addr Tokens are unsupported.
-Retain RT handles for memory operations. Do not pass Token IO directly to Native Engine.
+phy_addr must be zero (or omitted); vir_addr holds a nonnull Device memory address (`dev_ptr`).
+Host resolves addresses, bounds and device ownership from the Device memory address.
+Supports RT allocations and IPC imports; Device memory addresses registered via `mem_map_dev_addr` are unsupported.
+Retain the base address for memory release. Do not pass this descriptor directly to Native Engine.
 Custom strides and IO settings must be zero/NULL. Keep buffers alive until return.
 The caller must ensure that all addresses belong to the default Stream's device and valid allocations.
 
@@ -1529,8 +1529,8 @@ Submit complete IO bindings once; completion/errors are observed by Stream synch
 
 Descriptor arrays are consumed before return; Device buffers, model and Engine Context
 must remain alive until the inference has finished.
-Output Tokens supply cached flags during address resolution. Free RT-owned memory
-through RT. Native rejects output Tokens without Device VA; the error is reported
+Output Device memory addresses supply cached flags during address resolution. Free RT-owned memory
+through RT. Native rejects output Device memory addresses without Device VA; the error is reported
 on synchronization.
 Requires the matching aggregate-aware Worker.
 Native RunAsync supports only single-group models. Other commands on the same Stream,
@@ -1564,7 +1564,7 @@ axclError axclrtEngineExecuteAsyncV2(uint64_t modelId, uint64_t contextId, uint3
 | model_id | int | Loaded model ID. |
 | context_id | int | Engine Context ID created for `model_id`. |
 | group | int | Shape-group index. Must be 0: only the default shape group is supported. |
-| io | Unannotated | Complete IO descriptor with RT Tokens, in the same format as engine_execute_v2. |
+| io | Unannotated | Complete IO descriptor with Device memory addresses, in the same format as engine_execute_v2. |
 | stream | int &#124; None | Stream that receives the inference request. Pass None to use the current runtime Context's default Stream, and then wait with synchronize_device; synchronize_stream does not accept None. |
 
 #### 2.33.3. Returns
@@ -1616,8 +1616,8 @@ axclError axclrtEngineRunAsync(uint64_t modelId, const AX_ENGINE_IO_T *io, const
 | Name | Type | Description |
 |---|---|---|
 | model_id | int | Loaded model ID. |
-| io | Unannotated | Complete IO descriptor with RT Token-VAs (`phy_addr=0`), in the same format as `engine_execute_v2`. |
-| options | Unannotated | Optional per-submission attributes and shape-group options: `None` for defaults (group 0, READ inputs, WRITE outputs, memory attributes resolved from Token-VAs), a dictionary, `axclrtEngineStreamRunOptions`, or a pointer to that structure. Default: `None`. |
+| io | Unannotated | Complete IO descriptor with Device memory addresses (`phy_addr=0`), in the same format as `engine_execute_v2`. |
+| options | Unannotated | Optional per-submission attributes and shape-group options: `None` for defaults (group 0, READ inputs, WRITE outputs, memory attributes resolved from Device memory addresses), a dictionary, `axclrtEngineStreamRunOptions`, or a pointer to that structure. Default: `None`. |
 | stream | int &#124; None | Explicit Runtime Stream created by `create_stream` (must not be `None`). Default: `None`. |
 
 #### 2.34.3. Returns
@@ -1826,7 +1826,7 @@ axclError axclrtEngineLoadFromMem(const void *model, uint64_t modelSize, uint64_
 
 | Name | Type | Description |
 |---|---|---|
-| model | int &#124; None | Device memory handle containing the model data. |
+| model | int &#124; None | Device memory address containing the model data. |
 | model_size | int | Model data size in bytes. Must be greater than 0. |
 
 #### 2.39.3. Returns
@@ -2225,7 +2225,7 @@ axclError axclrtEngineGetUsageFromMem(const void *model, uint64_t modelSize, int
 
 | Name | Type | Description |
 |---|---|---|
-| model | int &#124; None | Device memory handle containing model data. |
+| model | int &#124; None | Device memory address containing model data. |
 | model_size | int | Model data size in bytes. Must be greater than 0. |
 
 #### 2.48.3. Returns
@@ -2357,7 +2357,7 @@ axclError axclrtEngineGetModelTypeFromMem(const void *model, uint64_t modelSize,
 
 | Name | Type | Description |
 |---|---|---|
-| model | int &#124; None | Device memory handle containing model data. |
+| model | int &#124; None | Device memory address containing model data. |
 | model_size | int | Model data size in bytes. Must be greater than 0. |
 
 #### 2.51.3. Returns
@@ -3271,7 +3271,7 @@ axclError axclrtEngineSetInputBufferByIndex(axclrtEngineIO io, uint32_t index, c
 |---|---|---|
 | io | int &#124; None | Valid IO binding handle. |
 | index | int | Input index, starting at 0. |
-| data_buffer | int &#124; None | Device memory handle to bind. |
+| data_buffer | int &#124; None | Device memory address to bind. |
 | size | int | Bound buffer size in bytes, must be greater than zero. |
 
 #### 2.72.3. Returns
@@ -3316,7 +3316,7 @@ axclError axclrtEngineSetOutputBufferByIndex(axclrtEngineIO io, uint32_t index, 
 |---|---|---|
 | io | int &#124; None | Valid IO binding handle. |
 | index | int | Output index, starting at 0. |
-| data_buffer | int &#124; None | Device memory handle to bind. |
+| data_buffer | int &#124; None | Device memory address to bind. |
 | size | int | Bound buffer size in bytes, must be greater than zero. |
 
 #### 2.73.3. Returns
@@ -3361,7 +3361,7 @@ axclError axclrtEngineSetInputBufferByName(axclrtEngineIO io, const char *name, 
 |---|---|---|
 | io | int &#124; None | Valid IO binding handle. |
 | name | str &#124; bytes &#124; None | Input tensor name. |
-| data_buffer | int &#124; None | Device memory handle to bind. |
+| data_buffer | int &#124; None | Device memory address to bind. |
 | size | int | Bound buffer size in bytes, must be greater than zero. |
 
 #### 2.74.3. Returns
@@ -3406,7 +3406,7 @@ axclError axclrtEngineSetOutputBufferByName(axclrtEngineIO io, const char *name,
 |---|---|---|
 | io | int &#124; None | Valid IO binding handle. |
 | name | str &#124; bytes &#124; None | Output tensor name. |
-| data_buffer | int &#124; None | Device memory handle to bind. |
+| data_buffer | int &#124; None | Device memory address to bind. |
 | size | int | Bound buffer size in bytes, must be greater than zero. |
 
 #### 2.75.3. Returns
@@ -3454,7 +3454,7 @@ axclError axclrtEngineGetInputBufferByIndex(axclrtEngineIO io, uint32_t index, v
 
 #### 2.76.3. Returns
 
-- `data_buffer`: *int* — Receives the stored Device memory handle.
+- `data_buffer`: *int* — Receives the stored Device memory address.
 - `size`: *int* — Receives the stored buffer size in bytes.
 - `ret`: *int* — The stored binding was returned successfully. Failure.
 
@@ -3499,7 +3499,7 @@ axclError axclrtEngineGetOutputBufferByIndex(axclrtEngineIO io, uint32_t index, 
 
 #### 2.77.3. Returns
 
-- `data_buffer`: *int* — Receives the stored Device memory handle.
+- `data_buffer`: *int* — Receives the stored Device memory address.
 - `size`: *int* — Receives the stored buffer size in bytes.
 - `ret`: *int* — The stored binding was returned successfully. Failure.
 
@@ -3544,7 +3544,7 @@ axclError axclrtEngineGetInputBufferByName(axclrtEngineIO io, const char *name, 
 
 #### 2.78.3. Returns
 
-- `data_buffer`: *int* — Receives the stored Device memory handle.
+- `data_buffer`: *int* — Receives the stored Device memory address.
 - `size`: *int* — Receives the stored buffer size in bytes.
 - `ret`: *int* — The stored binding was returned successfully. Failure.
 
@@ -3589,7 +3589,7 @@ axclError axclrtEngineGetOutputBufferByName(axclrtEngineIO io, const char *name,
 
 #### 2.79.3. Returns
 
-- `data_buffer`: *int* — Receives the stored Device memory handle.
+- `data_buffer`: *int* — Receives the stored Device memory address.
 - `size`: *int* — Receives the stored buffer size in bytes.
 - `ret`: *int* — The stored binding was returned successfully. Failure.
 
@@ -3904,7 +3904,10 @@ Open each handle once during setup following `axcl.sample.ipcevent`; the importe
 also Record on an imported Event so the creator can wait on its original handle without
 re-exporting or re-opening. Destroying either side's Event keeps an existing peer handle
 or accepted wait valid. Open fails once the last Event reference is closed; arrange
-imports before that point.
+imports before that point. Each import counts toward this process's 1024-Event limit
+(returning `AXCL_ERR_RT_CREATE_EVENT` at the process limit, `AXCL_ERR_RT_BUSY` when
+Device resources are temporarily insufficient, or `AXCL_ERR_RT_NO_MEMORY` when the Device
+is out of memory); an import takes none of the 4096 device-wide IPC Events.
 
 #### 2.86.4. Note
 
@@ -4031,6 +4034,10 @@ axclError axclrtStreamWaitEvent(axclrtStream stream, axclrtEvent event);
 #### 2.89.4. Note
 
 Return type: `int`.
+
+:::{note}
+- For IPC Events, a process can concurrently wait on at least 1024 different unfinished records (counting Stream wait points and Host synchronizations together); exceeding device tracking capacity returns `AXCL_ERR_RT_BUSY` without inserting a wait point.
+:::
 
 #### 2.89.5. Example
 
@@ -4203,6 +4210,12 @@ axclError axclrtCreateEventWithFlags(axclrtEvent *event, uint32_t flags);
 #### 2.93.4. Note
 
 Return type: `tuple[int, int]`.
+
+:::{note}
+- A process can hold up to 1024 undestroyed Events per device (returning `AXCL_ERR_RT_CREATE_EVENT` when exceeded).
+- All processes on one device together hold at most 4096 IPC Events (multiple imports of the same Event count as one) and 65536 active IPC records (unfinished records plus each IPC Event's latest record).
+- Creating an IPC Event returns `AXCL_ERR_RT_BUSY` when Device resources are temporarily insufficient, including when all 4096 IPC Events are in use (retry after destroying Events no longer needed or after submitted work finishes), and `AXCL_ERR_RT_NO_MEMORY` when the Device is out of memory.
+:::
 
 #### 2.93.5. Example
 
@@ -4455,7 +4468,7 @@ axclError axclrtPointerGetAttributes(const void *ptr, axclrtPtrAttributes *attri
 
 | Name | Type | Description |
 |---|---|---|
-| ptr | int &#124; None | Address of the beginning or an interior byte of an allocation. Must not be None. |
+| ptr | int &#124; None | Address to query (Host virtual address, or base or interior address of Device memory). Must not be None. |
 
 #### 2.99.3. Returns
 
@@ -4478,7 +4491,18 @@ attributes, ret = axcl.rt.pointer_get_attributes(ptr)
 
 ### 2.100. axcl.rt.malloc
 
-Allocate physically contiguous memory on the device associated with the calling thread's current Context.
+Allocate `size` bytes of non-cached, physically contiguous linear memory on the device associated with the calling thread's current Context.
+
+Memory allocated by this function is non-cached, so no user cache maintenance is required between the Device CPU and NPU/DMA.
+It returns the same kind of Device memory address as `axcl.rt.malloc_cached`; the only difference is that this function
+allocates non-cached memory, whereas `axcl.rt.malloc_cached` allocates cached memory that requires cache coherency maintenance
+when needed.
+
+`dev_ptr` is a Device memory address managed by the AXCL runtime for AXCL APIs. Byte-offset arithmetic within the
+allocation (such as `dev_ptr + offset`) is supported. It must not be dereferenced on the Host, and it is neither a Device
+physical address (Device PA) nor a Device virtual address (Device VA). Use `axcl.rt.mem_get_dev_addr` to obtain the underlying
+Device PA/VA. `axcl.rt.free` and `axcl.rt.ipc_mem_get_export_key` require the exact base address returned by this
+function; interior offset addresses are rejected.
 
 #### 2.100.1. Function
 
@@ -4503,7 +4527,7 @@ axclError axclrtMalloc(void **devPtr, size_t size, axclrtMemMallocPolicy policy)
 
 #### 2.100.3. Returns
 
-- `dev_ptr`: *int* — Receives an opaque handle representing Device memory on success.
+- `dev_ptr`: *int* — Receives the base address of the allocated Device memory on success.
 - `ret`: *int* — Device memory was allocated successfully. Failure.
 
 #### 2.100.4. Note
@@ -4522,7 +4546,16 @@ dev_ptr, ret = axcl.rt.malloc(size, policy)
 
 ### 2.101. axcl.rt.malloc_cached
 
-Allocate cached, physically contiguous memory on the device associated with the current Context.
+Allocate `size` bytes of cached, physically contiguous linear memory on the device associated with the calling thread's current Context.
+
+Memory allocated by this function is cached. When sharing data between the Device CPU and hardware engines such as NPU or DMA,
+the caller must maintain cache coherency as required using `axcl.rt.mem_flush` and `axcl.rt.mem_invalidate`.
+
+This function returns the same kind of Device memory address as `axcl.rt.malloc` with the same addressing rules
+(supports byte-offset arithmetic within the allocation, must not be dereferenced on the Host, is neither a Device PA nor a
+Device VA, and requires the exact base address for `axcl.rt.free` and `axcl.rt.ipc_mem_get_export_key`). Memory
+allocated by this function carries `AXCL_POINTER_ATTRIBUTE_FLAG_CACHED` (queryable via `axcl.rt.pointer_get_attributes`),
+whereas `axcl.rt.malloc` allocates non-cached memory.
 
 #### 2.101.1. Function
 
@@ -4547,7 +4580,7 @@ axclError axclrtMallocCached(void **devPtr, size_t size, axclrtMemMallocPolicy p
 
 #### 2.101.3. Returns
 
-- `dev_ptr`: *int* — Receives an opaque handle representing cached Device memory on success.
+- `dev_ptr`: *int* — Receives the base address of the allocated cached Device memory on success.
 - `ret`: *int* — Device memory was allocated successfully. Failure.
 
 #### 2.101.4. Note
@@ -4586,7 +4619,7 @@ axclError axclrtFree(void *devPtr);
 
 | Name | Type | Description |
 |---|---|---|
-| dev_ptr | int &#124; None | Base Device memory address returned by axclrtMalloc, axclrtMallocCached, or imported via axclrtIpcMemImportByKey. |
+| dev_ptr | int &#124; None | Device memory base address returned by axclrtMalloc or axclrtMallocCached, or imported via axclrtIpcMemImportByKey. |
 
 #### 2.102.3. Returns
 
@@ -4628,7 +4661,7 @@ axclError axclrtMemFlush(void *devPtr, size_t size);
 
 | Name | Type | Description |
 |---|---|---|
-| dev_ptr | int &#124; None | Device memory handle at which the range begins. |
+| dev_ptr | int &#124; None | Starting Device memory address of the range to flush (base or interior offset). |
 | size | int | Number of bytes to flush. It must be at least 1 and the range must lie within one allocated Device memory block. |
 
 #### 2.103.3. Returns
@@ -4671,7 +4704,7 @@ axclError axclrtMemInvalidate(void *devPtr, size_t size);
 
 | Name | Type | Description |
 |---|---|---|
-| dev_ptr | int &#124; None | Device memory handle at which the range to invalidate begins. |
+| dev_ptr | int &#124; None | Starting Device memory address of the range to invalidate (base or interior offset). |
 | size | int | Number of bytes to process. It must be at least 1 and the range must lie within one allocated Device memory block. |
 
 #### 2.104.3. Returns
@@ -4799,7 +4832,7 @@ axclError axclrtMemset(void *devPtr, uint8_t value, size_t count);
 
 | Name | Type | Description |
 |---|---|---|
-| dev_ptr | int &#124; None | Device memory address at which to begin writing. |
+| dev_ptr | int &#124; None | Starting Device memory address to write (base or interior offset). |
 | value | int | Byte value to write. |
 | count | int | Number of bytes to set. It must be at least 1 and the range must lie within one allocated Device memory block. |
 
@@ -4843,8 +4876,8 @@ axclError axclrtMemcpy(void *dstPtr, const void *srcPtr, size_t count, axclrtMem
 
 | Name | Type | Description |
 |---|---|---|
-| dst_ptr | int &#124; None | Destination address interpreted according to `kind`. |
-| src_ptr | int &#124; None | Source address interpreted according to `kind`. |
+| dst_ptr | int &#124; None | Destination address interpreted according to `kind`: Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
+| src_ptr | int &#124; None | Source address interpreted according to `kind`: Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
 | count | int | Number of bytes to copy. Must be greater than 0. |
 | kind | int | Copy direction and address types. |
 
@@ -4888,8 +4921,8 @@ axclError axclrtMemcmp(const void *devPtr1, const void *devPtr2, size_t count);
 
 | Name | Type | Description |
 |---|---|---|
-| dev_ptr1 | int &#124; None | Address of the first Device memory range. |
-| dev_ptr2 | int &#124; None | Address of the second Device memory range. |
+| dev_ptr1 | int &#124; None | Starting Device memory address of the first range (base or interior offset). |
+| dev_ptr2 | int &#124; None | Starting Device memory address of the second range (base or interior offset). |
 | count | int | Number of bytes to compare. It must be at least 1 and each range must lie within one allocated Device memory block. |
 
 #### 2.109.3. Returns
@@ -4935,7 +4968,7 @@ axclError axclrtMemsetAsync(void *devPtr, uint8_t value, size_t count, axclrtStr
 
 | Name | Type | Description |
 |---|---|---|
-| dev_ptr | int &#124; None | Device memory address at which to begin writing. |
+| dev_ptr | int &#124; None | Starting Device memory address to write (base or interior offset). |
 | value | int | Byte value to write. |
 | count | int | Number of bytes to set. It must be at least 1 and the range must lie within one allocated Device memory block. |
 | stream | int &#124; None | Stream that receives the operation. |
@@ -4984,8 +5017,8 @@ axclError axclrtMemcpyAsync(void *dstPtr, const void *srcPtr, size_t count, axcl
 
 | Name | Type | Description |
 |---|---|---|
-| dst_ptr | int &#124; None | Destination address interpreted according to `kind`. |
-| src_ptr | int &#124; None | Source address interpreted according to `kind`. |
+| dst_ptr | int &#124; None | Destination address interpreted according to `kind`: Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
+| src_ptr | int &#124; None | Source address interpreted according to `kind`: Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
 | count | int | Number of bytes to copy. Must be greater than 0. |
 | kind | int | Copy direction and address types. AXCL_MEMCPY_DEVICE_TO_DEVICE is supported within the same device and between different devices on the same card. |
 | stream | int &#124; None | Stream that receives the copy operation. |
@@ -5033,8 +5066,8 @@ axclError axclrtMemcmpAsync(const void *devPtr1, const void *devPtr2, size_t cou
 
 | Name | Type | Description |
 |---|---|---|
-| dev_ptr1 | int &#124; None | Address of the first Device memory range. |
-| dev_ptr2 | int &#124; None | Address of the second Device memory range. |
+| dev_ptr1 | int &#124; None | Starting Device memory address of the first range (base or interior offset). |
+| dev_ptr2 | int &#124; None | Starting Device memory address of the second range (base or interior offset). |
 | count | int | Number of bytes to compare. It must be at least 1 and each range must lie within one allocated Device memory block. |
 | stream | int &#124; None | Stream that receives the comparison operation. |
 
@@ -5078,9 +5111,9 @@ axclError axclrtMemcpy2d(void *dstPtr, size_t dpitch, const void *srcPtr, size_t
 
 | Name | Type | Description |
 |---|---|---|
-| dst_ptr | int &#124; None | Destination address of the first row, interpreted according to `kind`. |
+| dst_ptr | int &#124; None | Destination address of the first row, interpreted according to `kind`: Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
 | dpitch | int | Bytes between the starts of consecutive destination rows. Must be at least `width`. |
-| src_ptr | int &#124; None | Source address of the first row, interpreted according to `kind`. |
+| src_ptr | int &#124; None | Source address of the first row, interpreted according to `kind`: Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
 | spitch | int | Bytes between the starts of consecutive source rows. Must be at least `width`. |
 | width | int | Bytes copied per row. Must be greater than 0. |
 | height | int | Number of rows. Must be greater than 0 and not exceed UINT32_MAX. |
@@ -5140,9 +5173,9 @@ axclError axclrtMemcpy2dAsync(void *dstPtr, size_t dpitch, const void *srcPtr, s
 
 | Name | Type | Description |
 |---|---|---|
-| dst_ptr | int &#124; None | Destination address of the first row, interpreted according to `kind`. |
+| dst_ptr | int &#124; None | Destination address of the first row, interpreted according to `kind`: Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
 | dpitch | int | Bytes between the starts of consecutive destination rows. Must be at least `width`. |
-| src_ptr | int &#124; None | Source address of the first row, interpreted according to `kind`. |
+| src_ptr | int &#124; None | Source address of the first row, interpreted according to `kind`: Host virtual address on the Host side, or Device memory address (base or interior offset) on the Device side. |
 | spitch | int | Bytes between the starts of consecutive source rows. Must be at least `width`. |
 | width | int | Bytes copied per row. Must be greater than 0. |
 | height | int | Number of rows. Must be greater than 0 and not exceed UINT32_MAX. |
@@ -5204,8 +5237,8 @@ axclError axclrtMemcpyBatch(void **dsts, void **srcs, size_t *sizes, size_t numB
 
 | Name | Type | Description |
 |---|---|---|
-| dsts | Unannotated | `num_batches` destination addresses: a list, a ctypes array, or the address of one. |
-| srcs | Unannotated | `num_batches` source addresses: a list, a ctypes array, or the address of one. |
+| dsts | Unannotated | `num_batches` destination addresses (Host virtual addresses on the Host side, or Device memory addresses on the Device side): a list, a ctypes array, or the address of one. |
+| srcs | Unannotated | `num_batches` source addresses (Host virtual addresses on the Host side, or Device memory addresses on the Device side): a list, a ctypes array, or the address of one. |
 | sizes | Unannotated | `num_batches` byte counts. A count of 0 skips that segment entirely. |
 | num_batches | int | Number of segments. Must be between 1 and 256. |
 | attrs | Unannotated | `num_attrs` location declarations, each an `axclrtMemcpyBatchAttr` or a dict. |
@@ -5281,8 +5314,8 @@ axclError axclrtMemcpyBatchAsync(void **dsts, void **srcs, size_t *sizes, size_t
 
 | Name | Type | Description |
 |---|---|---|
-| dsts | Unannotated | `num_batches` destination addresses: a list, a ctypes array, or the address of one. |
-| srcs | Unannotated | `num_batches` source addresses: a list, a ctypes array, or the address of one. |
+| dsts | Unannotated | `num_batches` destination addresses (Host virtual addresses on the Host side, or Device memory addresses on the Device side): a list, a ctypes array, or the address of one. |
+| srcs | Unannotated | `num_batches` source addresses (Host virtual addresses on the Host side, or Device memory addresses on the Device side): a list, a ctypes array, or the address of one. |
 | sizes | Unannotated | `num_batches` byte counts. A count of 0 skips that segment entirely. |
 | num_batches | int | Number of segments. Must be between 1 and 256. |
 | attrs | Unannotated | `num_attrs` location declarations, each an `axclrtMemcpyBatchAttr` or a dict. |
@@ -5330,7 +5363,7 @@ ret = axcl.rt.synchronize_stream(stream)
 
 ### 2.117. axcl.rt.mem_get_address_range
 
-Get the base handle and size of an allocation or external registration managed by AXCL runtime.
+Get the base address and size of an allocation or external registration managed by AXCL runtime.
 
 #### 2.117.1. Function
 
@@ -5350,11 +5383,11 @@ axclError axclrtMemGetAddressRange(void *ptr, void **base, size_t *size);
 
 | Name | Type | Description |
 |---|---|---|
-| ptr | int &#124; None | Address of the beginning or an interior byte of an allocation or registration. |
+| ptr | int &#124; None | Base or interior offset address of a Device memory allocation or registration. |
 
 #### 2.117.3. Returns
 
-- `base`: *int* — Receives its base handle.
+- `base`: *int* — Receives its base address.
 - `size`: *int* — Receives its total allocated or registered size in bytes.
 - `ret`: *int* — The base address and size were returned successfully. Failure.
 
@@ -5374,7 +5407,7 @@ base, size, ret = axcl.rt.mem_get_address_range(ptr)
 
 ### 2.118. axcl.rt.mem_get_dev_addr
 
-Export underlying device physical and virtual addresses from a device memory handle.
+Export underlying device physical and virtual addresses from a Device memory address.
 
 #### 2.118.1. Function
 
@@ -5394,7 +5427,7 @@ axclError axclrtMemGetDevAddr(const void *devPtr, uint64_t access_size, axclrtDe
 
 | Name | Type | Description |
 |---|---|---|
-| dev_ptr | int &#124; None | Valid device memory handle (base handle or interior slice) managed by the AXCL runtime. |
+| dev_ptr | int &#124; None | Valid Device memory address (base or interior offset) managed by the AXCL runtime. |
 | access_size | int | Expected byte span to access. If 0, remaining slice length is exported. Must not exceed the number of bytes from `dev_ptr` to the end of its allocation or registration. Default: `0`. |
 
 #### 2.118.3. Returns
@@ -5418,7 +5451,7 @@ desc, ret = axcl.rt.mem_get_dev_addr(dev_ptr, access_size)
 
 ### 2.119. axcl.rt.mem_map_dev_addr
 
-Register external device memory as a temporary mapped device pointer.
+Register external device memory as a Device memory address.
 
 #### 2.119.1. Function
 
@@ -5442,7 +5475,7 @@ axclError axclrtMemMapDevAddr(const axclrtDevMemDesc *desc, void **devPtr);
 
 #### 2.119.3. Returns
 
-- `dev_ptr`: *int* — Receives the base handle of this registration, whose offset 0 corresponds to `device_pa`. Pass this exact value to axclrtMemUnmapDevAddr.
+- `dev_ptr`: *int* — Receives the base address of this registration, whose offset 0 corresponds to `device_pa`. Pass this exact value to axclrtMemUnmapDevAddr.
 - `ret`: *int* — The external device memory was registered successfully. Failure.
 
 #### 2.119.4. Note
@@ -5481,7 +5514,7 @@ axclError axclrtMemUnmapDevAddr(void *devPtr);
 
 | Name | Type | Description |
 |---|---|---|
-| dev_ptr | int &#124; None | Base device pointer returned by axclrtMemMapDevAddr. Must not be None. |
+| dev_ptr | int &#124; None | Exact base address returned by axclrtMemMapDevAddr. Must not be None. |
 
 #### 2.120.3. Returns
 
@@ -5523,7 +5556,7 @@ axclError axclrtIpcMemGetExportKey(void *devPtr, char *key, size_t len, uint32_t
 
 | Name | Type | Description |
 |---|---|---|
-| dev_ptr | int &#124; None | Base device memory address to export. Must not be None. |
+| dev_ptr | int &#124; None | Device memory base address to export. Must not be None. |
 | len | int | Length of the key buffer in bytes, must be exactly AXCL_IPC_KEY_MAX_LEN. Default: `65`. |
 | flags | int | Export flags. Must be either AXCL_IPC_EXPORT_FLAG_DEFAULT or AXCL_IPC_EXPORT_FLAG_DISABLE_PID_VALIDATION. Default: `0`. |
 
@@ -5592,7 +5625,7 @@ ret = axcl.rt.ipc_mem_set_import_pid(key, [tgid], 1)
 
 ### 2.123. axcl.rt.ipc_mem_import_by_key
 
-Import an IPC memory handle into the calling process by key.
+Import shared device memory into the calling process by key.
 
 #### 2.123.1. Function
 
@@ -5616,8 +5649,8 @@ axclError axclrtIpcMemImportByKey(void **devPtr, const char *key);
 
 #### 2.123.3. Returns
 
-- `dev_ptr`: *int* — Receives the imported device memory handle in the caller's address space.
-- `ret`: *int* — The shared device memory was imported and its handle was returned. Failure.
+- `dev_ptr`: *int* — Receives the imported Device memory base address in the caller's address space.
+- `ret`: *int* — The shared device memory was imported and its base address was returned. Failure.
 
 #### 2.123.4. Note
 
@@ -5742,7 +5775,7 @@ axclError axclrtDestroyStream(axclrtStream stream);
 
 #### 2.126.3. Returns
 
-- `ret`: *int* — The Stream was synchronized and destroyed successfully. Failure.
+- `ret`: *int* — The Stream was synchronized and destroyed successfully. Failure. Returns AXCL_ERR_RT_DEVICE_OFFLINE if the device goes offline while waiting for the tasks; the Stream is released all the same, so do not call again.
 
 If the device reports a failure while destroying the Stream, return that error.
 

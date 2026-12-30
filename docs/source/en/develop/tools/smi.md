@@ -1,6 +1,6 @@
 # axcl-smi
 
-`axcl-smi` is the AXCL device management command-line tool. It runs on the host and lets you view device status, inspect and update onboard SPL firmware online, run commands on a device, transfer files between the host and a device, and collect device logs.
+`axcl-smi` is the AXCL device management command-line tool. It runs on the host and lets you view device status, inspect and update onboard SPL firmware online, reboot an accelerator card or a single independent device, run commands on a device, transfer files between the host and a device, and collect device logs.
 
 
 ## 1. Capabilities
@@ -15,7 +15,8 @@
 | Log collection      | Packages the device logs and downloads them to the host, for one device or, with `--all`, for every device. |
 | Device count        | Prints the number of devices as a single integer, for use in scripts.                               |
 | Topology            | Shows where each card sits in the host PCIe tree, the C2C links between chips, and the interconnect type between every two devices. |
-| Firmware management | Queries the onboard SPL version and A/B slot state of PCIe accelerator cards, and updates the onboard SPL of a card online (64-bit Linux host only). |
+| Firmware management | Queries the onboard SPL version and A/B slot state of PCIe accelerator cards or a single device, and updates the onboard SPL of a card or a single independent device online (64-bit Linux host only). |
+| Device/card reboot  | Resets and reboots a PCIe accelerator card or a single independent device and waits for it to return online (Linux host only). |
 
 
 ## 2. Command Overview
@@ -24,25 +25,26 @@
 axcl-smi [command [args...]] [options]
 ```
 
-| Command       | Description                                                       | `-d` required    |
-| ------------- | ----------------------------------------------------------------- | ---------------- |
-| (no command)  | Shows the device summary; enters live monitoring when `-n` is given | No               |
-| `info`        | Shows device details                                              | No               |
-| `watch`       | Monitors device status in real time                               | No               |
-| `sh`          | Runs a shell command on a device                                  | Yes              |
-| `push`        | Uploads a file or directory to a device                           | Yes              |
-| `pull`        | Downloads a file or directory from a device                       | Yes              |
-| `collect-log` | Collects device logs and downloads them to the host               | Yes (or `--all`) |
-| `query-device-count` | Prints the number of devices as a plain integer            | No               |
-| `topo`        | Shows card topology                                               | No (`-d` not supported) |
-| `fw status`   | Shows the onboard SPL version and A/B slot state of cards         | No (`-d` not supported) |
-| `fw update`   | Updates the onboard SPL of every chip on a card online            | No (`-d` not supported; `-c` required) |
+| Command       | Description                                                       | Target selection  |
+| ------------- | ----------------------------------------------------------------- | ----------------- |
+| (no command)  | Shows the device summary; enters live monitoring when `-n` is given | `-d` optional    |
+| `info`        | Shows device details                                              | `-d` optional    |
+| `watch`       | Monitors device status in real time                               | `-d` optional    |
+| `sh`          | Runs a shell command on a device                                  | `-d` required    |
+| `push`        | Uploads a file or directory to a device                           | `-d` required    |
+| `pull`        | Downloads a file or directory from a device                       | `-d` required    |
+| `collect-log` | Collects device logs and downloads them to the host               | `-d` or `--all` required |
+| `query-device-count` | Prints the number of devices as a plain integer            | `-d` ignored     |
+| `topo`        | Shows card topology                                               | `-c` optional (`-d` not supported) |
+| `fw status`   | Shows the onboard SPL version and A/B slot state of cards or a device | `-c` or `-d` optional (mutually exclusive) |
+| `fw update`   | Updates the onboard SPL of a card or a single independent device online | `-c` or `-d` required (mutually exclusive) |
+| `reboot`      | Resets and reboots a card or a single independent device          | `-c` or `-d` required (mutually exclusive) |
 
 Global options:
 
 | Option             | Default | Description                                                                                                                     |
 | ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `-d`, `--device`   | None    | Device index, starting from `0`. Without it, `info`, `watch`, and the summary show every device; `sh`, `push`, and `pull` require one device; `collect-log` requires `-d` or `--all`; `topo` and `fw` do not support this option. |
+| `-d`, `--device`   | None    | Device index, starting from `0`. Without it, `info`, `watch`, and the summary show every device; `sh`, `push`, and `pull` require one device; `collect-log` requires `-d` or `--all`; `fw status`, `fw update`, and `reboot` accept `-d` for a single device (mutually exclusive with `-c`); `topo` does not support this option. |
 | `-n`, `--interval` | `2`     | Refresh interval of live monitoring in seconds; `0` is treated as `2`.                                                          |
 | `-v`, `--version`  | --      | Shows the version and exits.                                                                                                    |
 | `-h`, `--help`     | --      | Shows the help and exits.                                                                                                       |
@@ -81,7 +83,7 @@ Fields:
 
 | Field                  | Description                                                  |
 | ---------------------- | ------------------------------------------------------------ |
-| `Card/Dev`             | `<physical card>/<device index>`. The driver assigns physical cards by C2C connectivity, so chips connected over C2C belong to one card; an unknown card is shown as `-`. Rows are sorted by card and device index, devices of one card are separated by a dashed line, and each card ends with a thick line. |
+| `Card/Dev`             | `<physical card>/<device index>`. The driver assigns physical cards by C2C connectivity, so chips connected over C2C belong to one card; an unknown card is shown as `-`. When a card is removed, remaining cards retain their original physical card IDs (card IDs may be non-contiguous). Rows are sorted by card and device index, devices of one card are separated by a dashed line, and each card ends with a thick line. |
 | `Name`                 | Chip model, up to 8 characters.                              |
 | `Firmware`             | Device firmware version.                                     |
 | `Driver`               | Host driver version.                                         |
@@ -314,7 +316,7 @@ axcl-smi topo [-c <card_id>] [-m | -t]
 
 | Option           | Description                                                                          |
 | ---------------- | ------------------------------------------------------------------------------------ |
-| `-c`, `--card`   | Shows only the given card. Card numbers start from `0` and match the card in `Card/Dev` of the summary. |
+| `-c`, `--card`   | Shows only the given card. Card numbers start from `0` and match the card in `Card/Dev` of the summary; after a card is removed, card IDs may be non-contiguous—run `axcl-smi topo` to view active card IDs. |
 | `-m`, `--matrix` | Shows only the interconnect matrix and the legend.                                   |
 | `-t`, `--tree`   | Shows only the topology tree.                                                        |
 
@@ -360,7 +362,7 @@ Legend:
 
 Output:
 
-- Cards are assigned by the driver from C2C connectivity. Chips without C2C links are separate cards, even when they sit below the same PCIe switch.
+- Cards are assigned by the driver from C2C connectivity. Chips without C2C links are separate cards, even when they sit below the same PCIe switch. When a card is removed, remaining cards keep their original card IDs without renumbering (so active card IDs may be non-contiguous); newly attached cards reuse the lowest available card ID.
 - The topology tree starts at the host Root Port and lists PCIe switches, switch ports, and chips. A chip wired to the host shows its PCIe address and link speed; a chip connected over C2C is listed below the chip that proxies its host access, with `C2C(<C2C chip ID>)` and its hops to that chip. In PCIe topologies, the chip proxying C2C children is tagged `DMA Owner` (`Local SoC` chips do not show this tag).
 - On an AX8860 host, the chip running AXCL itself is a card of its own under `Local SoC`, with `Mode: Local SoC`. When chips are connected to it over C2C, they are listed below it, `Mode` shows `Local SoC + C2C (<type>)`, and `<type>` is the reported C2C topology (`SINGLE`, `CHAIN`, `RING`, or `MESH`; `unknown` when not reported). For PCIe cards, when the driver reports a C2C topology type, `Mode` also shows that reported type (for example, `PCIe Switch + C2C (CHAIN)`), falling back to `RING` only when unreported. A ring that lost a chip is reported as `CHAIN`.
 - The legend shows the PCIe rows only when the topology has a chip wired to the host, and the `Local` row only when it has a local chip.
@@ -374,19 +376,22 @@ Output:
 The `fw` subcommands inspect and update the onboard NOR Flash boot firmware (SPL, with A/B dual-slot switching and trial-boot verification) of PCIe accelerator cards.
 
 - Supported on 64-bit Linux hosts only; Local Devices are not supported.
-- Targets are addressed strictly by physical card number (`-c <card_id>`); `-d` is not supported.
+- Targets can be selected by physical card ID (`-c <card_id>`) or by device index (`-d <device>`); the two options are mutually exclusive. Single-device `fw update -d <device>` is supported only for independent PCIe devices; chips on a C2C cascade card (both the host-connected chip proxying C2C chips and chips reached over C2C) must be updated as a whole card using `-c <card_id>`.
 
 ### 11.1 Checking Firmware Status (`fw status`)
 
-`fw status` shows each card's onboard SPL version, current running slot, target active slot, and A/B slot metadata:
+`fw status` shows each card's or a single device's onboard SPL version, current running slot, target active slot, and A/B slot metadata:
 
 ```text
-axcl-smi fw status [-c <card_id>]
+axcl-smi fw status [-c <card_id> | -d <device>]
 ```
 
-| Option         | Description                                                                                                |
-| -------------- | ---------------------------------------------------------------------------------------------------------- |
-| `-c`, `--card` | Shows only the given card. Card numbers start from `0` and match the card in `Card/Dev` of the summary; omit it to list all cards. |
+| Option           | Description                                                                                                |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| `-c`, `--card`   | Shows only the given card. Card IDs match `Card/Dev` in the summary (may be non-contiguous after card removal); mutually exclusive with `-d`. |
+| `-d`, `--device` | Shows only the card-level summary and the chip row for the specified device; mutually exclusive with `-c`. |
+
+Omit both `-c` and `-d` to list all cards.
 
 Example (one 4-chip PCIe accelerator card and one Local Device card):
 
@@ -421,33 +426,38 @@ Output:
 
 ### 11.2 Updating Firmware Online (`fw update`)
 
-`fw update` writes the new SPL to the standby slot of **every chip** on the target card, resets the card for a trial boot and verification, and commits the new slot once all chips pass verification:
+`fw update` writes the new SPL to the standby slot of **every chip** on the target card (`-c <card_id>`) or of a **single independent device** (`-d <device>`), resets the target for a trial boot and verification, and commits the new slot once verification passes:
 
 ```text
-axcl-smi fw update -c <card_id> [-f | --force] <image>
+axcl-smi fw update (-c <card_id> | -d <device>) [-f | --force] <image>
 ```
 
 | Option / Argument | Description                                                                                                          |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `-c`, `--card`    | Required. Target physical card number, starting from `0`. The update always applies to every chip on that card.      |
-| `-f`, `--force`   | Forces the update: bypasses active AXCL process checks on the card, and accepts a raw SPL `.bin` without card profile metadata. |
+| `-c`, `--card`    | Target physical card ID (mutually exclusive with `-d`). Updates every chip on that card.                             |
+| `-d`, `--device`  | Target device index (mutually exclusive with `-c`). Updates only that single independent PCIe device (such as a single-chip card or a host-connected chip with no C2C-attached chips behind it); Local Devices and C2C cascade chips cannot be updated independently and must use `-c <card_id>`. |
+| `-f`, `--force`   | Forces the update: bypasses active AXCL process checks on the target card or device, and accepts a raw SPL `.bin` without card profile metadata. |
 | `<image>`         | Required. Firmware image path. An `.axp` firmware package matching the card model is recommended; with `--force`, a signed raw SPL `.bin` is also accepted. |
 
 ```{warning}
 - Running `fw update` requires root privileges.
-- The update **resets the entire accelerator card** and interrupts all workloads on it. It may take several minutes depending on the number of chips on the card. **Do not power off or reboot the host or hot-unplug the card during the update**; `Ctrl+C` is ignored until the update completes and prints its summary.
-- Stop applications using the target card before updating. If you force an update with `-f` / `--force`, existing application sessions on that card will not recover automatically and must be restarted after the update.
-- Do not run multiple `fw update` commands concurrently on the same card, and do not operate on the same card with another firmware flashing or update tool at the same time; otherwise a second operation may reset and reflash the card again after the first finishes.
-- Use an official `.axp` firmware package whenever possible so the tool can verify package integrity and card model (for example, 1-chip vs. 4-chip) before resetting the card. A raw SPL `.bin` contains no card profile metadata; pass it with `--force` only when you are certain it matches the hardware.
+- The update **resets the target card (`-c`) or device (`-d`)** and interrupts all workloads on it. It may take several minutes depending on the number of chips updated. **Do not power off or reboot the host or hot-unplug the card during the update**; `Ctrl+C` is ignored until the update completes and prints its summary.
+- Stop applications using the target before updating. If you force an update with `-f` / `--force`, existing application sessions on that target will not recover automatically and must be restarted after the update.
+- Do not run `fw update` or `reboot` concurrently on the same card, and do not operate on the same card with another firmware flashing or update tool at the same time.
+- Use an official `.axp` firmware package whenever possible so the tool can verify package integrity and card model (for example, 1-chip vs. 4-chip) before resetting the target. A raw SPL `.bin` contains no card profile metadata; pass it with `--force` only when you are certain it matches the hardware.
 ```
 
-Example (updating a 4-chip card):
+Examples:
 
 ```bash
+# Update all chips on card 0 (for example, a 4-chip card)
 sudo axcl-smi fw update -c 0 ./AX8860_card_pcie_4c_V0.12.0.axp
+
+# Update a single independent PCIe device (for example, a 1-chip card or an independent chip under a PCIe switch)
+sudo axcl-smi fw update -d 0 ./AX8860_card_pcie_1c_V0.12.0.axp
 ```
 
-Live progress is written to `stderr` (the format is identical for interactive terminals and redirected files; a single-chip card prints `commit` without `k/N`; timestamps below are for format illustration only, and actual duration varies by card and environment):
+For a whole-card update, live progress is written to `stderr` (the format is identical for interactive terminals and redirected files; a single-chip card prints `commit` without `k/N`; timestamps below are for format illustration only, and actual duration varies by card and environment):
 
 ```text
 axcl-smi: updating SPL of card 0. This may take several minutes; do not power off the host.
@@ -465,7 +475,7 @@ axcl-smi: updating SPL of card 0. This may take several minutes; do not power of
 [  165.7s] resuming card
 ```
 
-The summary is written to `stdout`:
+The summary for a whole-card update is written to `stdout`:
 
 ```text
 Card 0 Firmware Update
@@ -477,15 +487,72 @@ Card 0 Firmware Update
   Result         : SUCCESS (SPL committed; card is reloading firmware in background)
 ```
 
+When updating a single device with `-d <device>`, the initial progress line reads `axcl-smi: updating SPL of device <device>...`, the resume stage reads `resuming device`, the summary heading is `Device <device> Firmware Update`, and result messages refer to `device` instead of `card` (for example, `SUCCESS (SPL committed; device is reloading firmware in background)`).
+
 Notes:
 
-- **A/B trial boot and automatic rollback**: After writing to the standby slot, the card resets into the new slot and verifies every chip. If any chip fails to boot the new slot, the card rolls back automatically to the previous stable slot; the summary marks `ROLLED BACK` and the command exits non-zero.
-- **Exit code and background reload**: The command exits `0` only when every chip has been written and committed; any failure, rollback, or partial commit exits non-zero. **Exit code `0` means only that the onboard SPL has been committed—not that the device system firmware and services are ready for workloads yet.** After returning, the card reloads its system firmware in the background. Automation scripts should wait until the devices are ready (for example, until `axcl-smi` without a subcommand or `axcl-smi info` succeeds) before starting workloads.
+- **A/B trial boot and automatic rollback**: After writing to the standby slot, the target card or device resets into the new slot and verifies every target chip. If any target chip fails to boot the new slot, it rolls back automatically to the previous stable slot; the summary marks `ROLLED BACK` and the command exits non-zero.
+- **Exit code and background reload**: The command exits `0` only when every target chip has been written and committed; any failure, rollback, or partial commit exits non-zero. **Exit code `0` means only that the onboard SPL has been committed—not that the device system firmware and services are ready for workloads yet.** After returning, the target card or device reloads its system firmware in the background. Automation scripts should wait until the devices are ready (for example, until `axcl-smi` without a subcommand or `axcl-smi info` succeeds) before starting workloads.
 - **Raw `.bin` summary**: When updating from a raw SPL `.bin` with `--force`, the `AXP Entry` line is replaced by `Image Size : <bytes> bytes (raw SPL)`.
-- **Other commands during an update**: Devices on the card go offline while updating. Running other `axcl-smi` commands (including `fw status`) during this window may wait until the card reloads online or fail with an initialization timeout; `fw` subcommands also print a hint that a card may be offline, held in SPL, or being updated.
-- **Post-update check**: Once the card is back online, run `axcl-smi fw status -c <card_id>` (or `axcl-smi info`) to confirm the new SPL version, switched running slot, and absence of `(trial)`.
+- **Other commands during an update**: Affected devices go offline while updating. Running other `axcl-smi` commands (including `fw status`) during this window may wait until the target reloads online or fail with an initialization timeout; `fw` subcommands also print a hint that a card may be offline, held in SPL, or being updated.
+- **Post-update check**: Once the target is back online, run `axcl-smi fw status -c <card_id>` (or `axcl-smi fw status -d <device>`, `axcl-smi info`) to confirm the new SPL version, switched running slot, and absence of `(trial)`.
 
-## 12. Related Environment Variables
+## 12. Device and Card Reboot (`reboot`)
+
+`reboot` resets and reboots a PCIe accelerator card or a single independent PCIe device and waits for the target chip(s) to reload system firmware and return `ONLINE`.
+
+- Supported on Linux hosts only; Local Devices are not supported.
+- Running `reboot` requires root privileges.
+
+```text
+axcl-smi reboot (-c <card_id> | -d <device>) [-f | --force]
+```
+
+| Option           | Description                                                                                                          |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `-c`, `--card`   | Target physical card ID (mutually exclusive with `-d`). Resets every chip on that card and waits for all chips to return online. |
+| `-d`, `--device` | Target device index (mutually exclusive with `-c`). Resets only that single independent PCIe device and waits for it to return online; Local Devices and C2C cascade chips (both the host-connected chip proxying C2C chips and chips reached over C2C) cannot be rebooted independently and must use `-c <card_id>`. |
+| `-f`, `--force`  | Forces the reboot: bypasses active AXCL process checks on the target card or device.                                 |
+
+```{warning}
+- `reboot` interrupts all running workloads on the target card or device. Stop applications using the target before rebooting; if you pass `-f` / `--force`, existing sessions will not recover automatically and must be restarted afterward.
+- `-f` / `--force` only bypasses active AXCL process checks. It does not bypass root privileges, concurrent reboot/firmware-update mutual exclusion on the same card, or single-device topology restrictions.
+- Do not run `reboot` or `fw update` concurrently on the same card.
+```
+
+Examples:
+
+```bash
+# Reboot card 0 as a whole
+sudo axcl-smi reboot -c 0
+
+# Reboot independent PCIe device 0
+sudo axcl-smi reboot -d 0
+
+# Force reboot card 0 even if active AXCL processes are using it
+sudo axcl-smi reboot -c 0 --force
+```
+
+Example output:
+
+```text
+axcl-smi: rebooting card 0...
+Card 0 rebooted and returned ONLINE.
+```
+
+For a single-device reboot:
+
+```text
+axcl-smi: rebooting device 0...
+Device 0 rebooted and returned ONLINE.
+```
+
+Notes:
+
+- After triggering the reset, the command waits for the target device(s) to return `ONLINE` (up to about 60 seconds). It exits `0` once online; if waiting times out, it reports that the reboot was triggered but timed out waiting to return `ONLINE` and exits non-zero. Check `dmesg` on the host and run `axcl-smi` later to verify recovery.
+- After a reboot, you can run `axcl-smi` or `axcl-smi topo` to confirm the active card IDs, device indexes, and that device services are responding normally.
+
+## 13. Related Environment Variables
 
 | Environment variable                                                                               | Description                                                                  |
 | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -494,7 +561,7 @@ Notes:
 | [AXCL_HOST_CONSOLE_LEVEL](../../appendix/environment_variables.md#AXCL_HOST_CONSOLE_LEVEL)         | When set, runtime logs are shown in the terminal, which helps troubleshooting. |
 | [AXCL_HOST_LOG_DIR](../../appendix/environment_variables.md#AXCL_HOST_LOG_DIR)                     | Host log directory; the log path given in error messages is in this directory. |
 
-## 13. Troubleshooting
+## 14. Troubleshooting
 
 When showing device information, a single field that cannot be obtained does not stop the output. That field is shown as `--`, and the reason and the runtime log location are printed to stderr; this does not affect the return value. In multi-device setups, if some devices fail the reachability pre-check (such as unresponsive, offline, or `slave_daemon` not running), the tool still prints the remaining reachable devices but exits with a non-zero status.
 
@@ -517,25 +584,34 @@ When showing device information, a single field that cannot be obtained does not
 | `pull: cannot write '<path>': ...`                            | The destination on the host cannot be written, or the parent of a `-r` destination does not exist | Use a writable destination path, or create the missing parent directory first. |
 | `'topo' does not support -d; use -c <card_id>`                | `-d` was given to `topo`                                 | Use `-c <card_id>` instead.                                          |
 | `'topo' accepts either -m or -t, not both`                    | Both `-m` and `-t` were given                            | Keep only one of them.                                               |
-| `axcl-smi: invalid card id N, card count M`                   | The card given by `-c` does not exist                    | Run `axcl-smi topo` or `axcl-smi fw status` to see the actual card numbers. |
+| `axcl-smi: card id N not found (card count M)`                | The card given by `-c` does not exist (card IDs may be non-contiguous after card removal) | Run `axcl-smi topo` or `axcl-smi fw status` to see the actual active card IDs. |
 | `axcl-smi: topology query is not supported by the loaded driver` | The host driver is too old to support topology query  | Install the host package that matches `axcl-smi`.                    |
 | `axcl-smi: no AXCL card topology found`                       | No card is connected to the host, and the host is not running AXCL as a Local Device | Make sure the device is installed correctly and powered on.          |
 | `axcl-smi: failed to query topology, ret = 0x...`             | Failed to query driver topology information              | Check host driver status and `dmesg`, or rerun with `AXCL_HOST_CONSOLE_LEVEL=3` to inspect runtime logs. |
 | `'fw' requires a subcommand: status or update`                | `axcl-smi fw` was invoked without a subcommand           | Specify `axcl-smi fw status` or `axcl-smi fw update`.                |
-| `'fw <status\|update>' does not support -d; use -c <card_id>` | `-d` was given to a `fw` subcommand                      | Remove `-d` and use `-c <card_id>` instead.                          |
+| `'fw <status\|update>' accepts either -c <card_id> or -d <device>, not both` | Both `-c` and `-d` were given                            | Keep only one of them.                                               |
+| `'fw update' requires -c <card_id> or -d <device>`            | Neither `-c` nor `-d` was given to `fw update`           | Add `-c <card_id>` or `-d <device>`.                                 |
+| `axcl-smi: device D not found or has no card id (ret = 0x...)` | The `-d` device given to `fw status` / `fw update` does not exist or has no associated card | Run `axcl-smi` or `axcl-smi topo` to confirm the active device indexes. |
 | `axcl-smi: firmware management is not supported by the loaded driver` / `firmware update is not supported by the loaded driver` | The loaded host driver is too old, or the host is not 64-bit Linux | Make sure the host is 64-bit Linux and install the host package matching `axcl-smi`. |
-| `axcl-smi: firmware update requires root (CAP_SYS_ADMIN)`     | Insufficient privileges                                  | Rerun with `sudo` or as root (the card was not reset).               |
+| `axcl-smi: device D cannot be updated independently (Local SoC, C2C cascade chip, or unsupported driver); use 'axcl-smi fw update -c N <image>'` | The target device cannot be updated independently (for example, a C2C cascade chip, Local Device, or older driver) | For a C2C cascade card, use `axcl-smi fw update -c N <image>` to update the whole card; Local Devices do not support online SPL update; update the host package if the driver is too old. |
+| `axcl-smi: firmware update requires root (CAP_SYS_ADMIN)`     | Insufficient privileges                                  | Rerun with `sudo` or as root (the target was not reset).             |
 | `axcl-smi: a card may be offline, held in SPL or being updated; wait for it or check 'dmesg'` | Initialization timed out because a card is updating, offline, or held in SPL | If an update is running, wait for it to finish and reload online; otherwise check `dmesg` on the host. |
 | `axcl-smi: no AXCL card found`                                | No AXCL card was found on the host                       | Make sure the card is installed, powered on, and the driver is loaded. |
-| `axcl-smi: card N is a Local SoC device; PCIe-NOR SPL update is not supported` | The target card is a Local Device                        | Online PCIe-NOR SPL update is not supported for Local Devices.       |
-| `axcl-smi: card N is in use by active AXCL processes:`        | Active AXCL processes are using the target card          | Stop the listed processes before updating, or pass `--force` (and restart those processes afterward). |
-| `axcl-smi: card N has a firmware update in progress` / `card N is busy (another firmware update may be in progress); retry later` | Another update is running on the card, or an active process just exited | Wait until the active update completes and the card reloads online; do not run concurrent updates on the same card. |
+| `axcl-smi: card N is a Local SoC device; PCIe-NOR SPL update is not supported` / `device D belongs to a Local SoC card; ...` | The target is a Local Device                             | Online PCIe-NOR SPL update is not supported for Local Devices.       |
+| `axcl-smi: <card N\|device D> is in use by active AXCL processes:` | Active AXCL processes are using the target               | Stop the listed processes first, or pass `--force` (and restart those processes afterward). |
+| `axcl-smi: card N has a firmware update in progress` / `<card N\|device D> is busy (another reboot or firmware update may be in progress); retry later` | Another reboot or firmware update is running on the card, or an active process just exited | Wait until the active operation completes and the target returns online; do not run concurrent operations on the same card. |
 | `axcl-smi: raw SPL binary '<path>' has no card profile metadata; use an .axp package or pass --force to proceed` | A raw SPL `.bin` was supplied without `--force`          | Use an official `.axp` package, or pass `--force` only after confirming the raw `.bin` matches the hardware. |
 | `axcl-smi: firmware variant mismatch on device D: ...`        | The `.axp` card profile does not match the target card (for example, 1-chip vs. 4-chip) | Use the `.axp` package built for the target card model (`--force` does not bypass this check). |
 | `axcl-smi: device D of card N runs an SPL without A/B update support; ...` | The chip is running an older SPL without A/B update support | Flash an A/B-capable firmware image using the standard flashing method first, then use online update. |
 | `axcl-smi: device D of card N runs an uncommitted trial SPL in slot <A\|B>; ...` | The chip is still running an uncommitted trial slot      | Reset the card or reboot the host until `axcl-smi fw status -c N` shows no `(trial)` chip, then retry the update. |
-| `Result : FAILED (trial boot failed; card rolled back to slot <A\|B>)` | Trial boot failed and the card rolled back automatically to the previous stable slot | Wait for the card to finish reloading its system firmware in the background, verify the firmware package version and integrity, and retry. |
+| `Result : FAILED (trial boot failed; <card\|device> rolled back to slot <A\|B>)` | Trial boot failed and the target rolled back automatically to the previous stable slot | Wait for the target to finish reloading its system firmware in the background, verify the firmware package version and integrity, and retry. |
 | `Committed Chips: K / N (PARTIAL COMMIT)` / `Result : FAILED (uncommitted chips remain in trial state)` | Commit failed partway on a multi-chip card, leaving some chips in an uncommitted trial state | Reset the card or reboot the host until `axcl-smi fw status -c N` shows no `(trial)` chip, then rerun the update; if the issue persists, inspect `dmesg` and contact technical support. |
-| `Result : FAILED (card may be held in SPL and is not reloading firmware)` | A reset or trial-boot failure left the card unable to reload its system firmware automatically | Reboot the host and inspect `dmesg`; if the card still does not recover, contact technical support. |
+| `Result : FAILED (<card\|device> may be held in SPL and is not reloading firmware)` | A reset or trial-boot failure left the target unable to reload its system firmware automatically | Reboot the host and inspect `dmesg`; if it still does not recover, contact technical support. |
+| `'reboot' accepts either -c <card_id> or -d <device>, not both` / `'reboot' requires -c <card_id> or -d <device>` | Both `-c` and `-d` were given to `reboot`, or neither was given | Specify either `-c <card_id>` or `-d <device>`.                      |
+| `axcl-smi: card N does not support reboot (Local SoC card or unsupported driver)` | The target card is a Local Device, or the host driver is too old | Local Devices do not support `reboot`; for PCIe cards, install the matching host package. |
+| `axcl-smi: device D cannot be rebooted independently (Local SoC or C2C cascade chip); use 'axcl-smi reboot -c <card_id>'` | The target device is a Local Device or C2C cascade chip and cannot be rebooted alone | For a C2C cascade card, use `axcl-smi reboot -c <card_id>` to reboot the whole card; Local Devices do not support `reboot`. |
+| `axcl-smi: card N not found or unreachable` / `device D not found, already removed, or unreachable` | The target card or device does not exist, was removed, or is unreachable | Run `axcl-smi` or `axcl-smi topo` to confirm the active card IDs and device indexes. |
+| `axcl-smi: <card N\|device D> reboot triggered, but timed out waiting ... to return ONLINE` | Reset was triggered, but waiting for the target to return `ONLINE` timed out | Inspect `dmesg` on the host and run `axcl-smi` later to check whether it recovered. |
+| `axcl-smi: failed to reboot <card N\|device D>, ret = 0x...` (`(may require root / CAP_SYS_ADMIN)` appended when run as non-root) | Insufficient privileges or low-level reset failure       | Rerun with `sudo` or as root; if it still fails, check `dmesg` on the host and runtime logs. |
 
 The command returns `0` on success and non-zero on failure.

@@ -1,7 +1,7 @@
 # 集合通信
 
 AXCCL（AXCL 集合通信库）是面向多进程、多设备应用的集合通信库，提供基于 Stream 的
-异步接口。接口形态对齐 NCCL/HCCL，便于接入 PyTorch `ProcessGroup`。集合调用入队到
+异步接口，便于接入 PyTorch `ProcessGroup`。集合调用入队到
 `axclrtStream`，返回时并不表示操作已经完成。
 
 本文介绍 AXCCL 的框架、执行模型和算子支持范围。单个接口的参数、返回值和示例见
@@ -59,7 +59,7 @@ axCclCommInitRootInfo(&comm, deviceId, &ri, worldSize, rank);
 - 在 Linux 上，AXCCL 自动检测进程布局：所有 rank 位于同一进程时使用单进程路径，每个 rank
   位于独立进程时使用多进程路径。其他布局会失败。
 - [axCclCommInitRank](../c/axccl_api.md#axCclCommInitRank) 是
-  [axCclCommInitRootInfo](../c/axccl_api.md#axCclCommInitRootInfo) 的 NCCL 风格别名。
+  [axCclCommInitRootInfo](../c/axccl_api.md#axCclCommInitRootInfo) 的便捷别名。
 - 单进程多设备的场景可以使用 [axCclCommInitAll](../c/axccl_api.md#axCclCommInitAll)，一次为列出的
   每个设备各创建一个 communicator。调用前需先用 [axclrtSetDevice](../c/device_api.md#axclrtSetDevice)
   激活列出的每个设备；每个 communicator 使用对应设备的默认 Context，并且 ring 在调用返回前已完成连接。
@@ -94,8 +94,8 @@ ring 顺序不等于 rank 顺序：rank 按各设备拓扑上报的物理 C2C �
 
 ## 4. 调用约定
 
-**每个 rank 必须以相同顺序发起相同的操作**，且操作类型、数据类型、归约算子、root 和 count 均需匹配；
-这是标准的 NCCL/HCCL 集合通信契约。两种路径下 AXCCL 都会比较所有 rank 的调用，使不匹配的调用失败。
+**每个 rank 必须以相同顺序发起相同的操作**，且操作类型、数据类型、归约算子、root 和 count 均需匹配。
+两种路径下 AXCCL 都会比较所有 rank 的调用，使不匹配的调用失败。
 在多进程路径下，以及单进程路径下 ring 建立后的裸调用中，不匹配还会使该通信域失败。ring 建立之前，
 待处理的操作会对所有 rank 丢弃，包括调用已返回成功的 rank。
 

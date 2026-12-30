@@ -150,7 +150,7 @@ typedef struct axclrtCpuKernelInfo {
 
 ```c
 typedef struct axclrtCpuKernelTensor {
-    void *devPtr;                                  /**< Device memory handle from axclrtMalloc / axclrtMallocCached. */
+    void *devPtr;                                  /**< Device memory address (base or interior offset) from axclrtMalloc / axclrtMallocCached, or registered via axclrtMemMapDevAddr. */
     uint64_t size;                                 /**< Byte length used by the kernel, starting at devPtr. */
     AX_ENGINE_DATA_TYPE_T dataType;                /**< Element data type. */
     uint32_t dimCount;                             /**< Number of valid entries in dims. */
@@ -162,7 +162,7 @@ typedef struct axclrtCpuKernelTensor {
 
 | 名称 | 类型 | 说明 |
 |---|---|---|
-| devPtr | void * | axclrtMalloc / axclrtMallocCached 返回的 Device 内存句柄。 |
+| devPtr | void * | axclrtMalloc / axclrtMallocCached 返回或 axclrtMemMapDevAddr 注册的设备内存地址（基地址或块内偏移地址）。 |
 | size | uint64_t | kernel 从 devPtr 起使用的字节长度。 |
 | dataType | AX_ENGINE_DATA_TYPE_T | 元素数据类型。 |
 | dimCount | uint32_t | dims 中有效条目的个数。 |
@@ -180,8 +180,8 @@ typedef struct axclrtCpuKernelTensor {
 typedef struct axclrtDevMemDesc {
     int32_t device_id;     /**< Virtual device ID (0, 1, ...). */
     uint32_t flags;        /**< Reserved; must be 0 on input and is set to 0 on output. */
-    uint64_t device_pa;    /**< Device PA of the described interval's first byte (must not be 0 or a device memory handle returned by AXCL). */
-    uint64_t device_va;    /**< Corresponding Native Device VA, or 0 when no VA is available. Never a Host pointer or a device memory handle returned by AXCL. */
+    uint64_t device_pa;    /**< Device PA of the described interval's first byte (must not be 0 or a Device memory address returned by AXCL). */
+    uint64_t device_va;    /**< Corresponding Native Device VA, or 0 when no VA is available. Never a Host pointer or a Device memory address returned by AXCL. */
     uint64_t size;         /**< Byte length starting at device_pa/device_va (must be > 0). */
 } axclrtDevMemDesc;
 ```
@@ -192,8 +192,8 @@ typedef struct axclrtDevMemDesc {
 |---|---|---|
 | device_id | int32_t | 虚拟设备 ID（0、1、...）。 |
 | flags | uint32_t | 保留字段；输入时必须为 0，输出时置为 0。 |
-| device_pa | uint64_t | 所描述区间首字节的 Device 物理地址（不能为 0，也不能是 AXCL 返回的设备内存句柄）。 |
-| device_va | uint64_t | 对应的 Native Device 虚拟地址；无可用虚拟地址时为 0。不能是 Host 指针或 AXCL 返回的设备内存句柄。 |
+| device_pa | uint64_t | 所描述区间首字节的 Device 物理地址（不能为 0，也不能是 AXCL 返回的设备内存地址）。 |
+| device_va | uint64_t | 对应的 Native Device 虚拟地址；无可用虚拟地址时为 0。不能是 Host 指针或 AXCL 返回的设备内存地址。 |
 | size | uint64_t | 从 device_pa/device_va 开始的字节长度（必须大于 0）。 |
 
 <br>
@@ -665,3 +665,65 @@ typedef struct axShmemSignalAddrInfo {
 | remainingSlots | uint32_t | 从所查槽到组末尾的连续槽数，包含当前槽。 |
 | flags | uint32_t | bit 0 表示 `localWindowPa` 可用，bit 1 表示跨越多于一跳的 C2C 路由。 |
 | reserved | uint32_t[4] | 保留，输出为零。 |
+
+<br>
+
+<a id="axclrtEngineStreamIOAttr"></a>
+
+## 32. axclrtEngineStreamIOAttr
+
+单个 IO 的内存与访问属性描述。
+
+内存布局与 `AX_ENGINE_STREAM_IO_ATTR_T` 一致。
+
+```c
+typedef struct axclrtEngineStreamIOAttr {
+    uint32_t nMemType;          /**< @ref axclrtEngineStreamMemType. */
+    uint32_t nAccess;           /**< @ref axclrtEngineStreamAccessMode. */
+} axclrtEngineStreamIOAttr;
+```
+
+### 32.1. 字段
+
+| 名称 | 类型 | 说明 |
+|---|---|---|
+| nMemType | uint32_t | [axclrtEngineStreamMemType](enum.md#axclrtEngineStreamMemType)。 |
+| nAccess | uint32_t | [axclrtEngineStreamAccessMode](enum.md#axclrtEngineStreamAccessMode)。 |
+
+<br>
+
+<a id="axclrtEngineStreamRunOptions"></a>
+
+## 33. axclrtEngineStreamRunOptions
+
+[axclrtEngineRunAsync](../engine_api.md#axclrtEngineRunAsync) 的单次提交选项。
+
+内存布局与 `AX_ENGINE_STREAM_RUN_OPTIONS_T` 一致。全零初始化选择 shape group 0。
+
+```c
+typedef struct axclrtEngineStreamRunOptions {
+    uint32_t nSize;                               /**< sizeof(axclrtEngineStreamRunOptions). */
+    uint32_t nVersion;                            /**< AXCL_ENGINE_STREAM_VERSION. */
+    uint32_t nInputAttrCount;                     /**< Must equal io->nInputSize (or 0 for default READ). */
+    uint32_t nOutputAttrCount;                    /**< Must equal io->nOutputSize (or 0 for default WRITE). */
+    const axclrtEngineStreamIOAttr *pInputAttrs;  /**< NULL when nInputAttrCount is 0. */
+    const axclrtEngineStreamIOAttr *pOutputAttrs; /**< NULL when nOutputAttrCount is 0. */
+    uint32_t nGroupIndex;                         /**< Shape group index of this model; must be 0 initially. */
+    uint32_t nReserved32;                         /**< Must be 0. */
+    uint64_t u64Reserved[4];                      /**< Must be 0. */
+} axclrtEngineStreamRunOptions;
+```
+
+### 33.1. 字段
+
+| 名称 | 类型 | 说明 |
+|---|---|---|
+| nSize | uint32_t | `sizeof(axclrtEngineStreamRunOptions)`。 |
+| nVersion | uint32_t | `AXCL_ENGINE_STREAM_VERSION`。 |
+| nInputAttrCount | uint32_t | 必须等于 `io->nInputSize`（或设为 0 以使用默认 READ）。 |
+| nOutputAttrCount | uint32_t | 必须等于 `io->nOutputSize`（或设为 0 以使用默认 WRITE）。 |
+| pInputAttrs | const axclrtEngineStreamIOAttr * | `nInputAttrCount` 为 0 时为 NULL。 |
+| pOutputAttrs | const axclrtEngineStreamIOAttr * | `nOutputAttrCount` 为 0 时为 NULL。 |
+| nGroupIndex | uint32_t | 当前模型的 shape group 索引；初始必须为 0。 |
+| nReserved32 | uint32_t | 必须为 0。 |
+| u64Reserved | uint64_t[4] | 必须为 0。 |

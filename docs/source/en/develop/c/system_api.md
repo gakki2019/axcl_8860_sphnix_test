@@ -35,6 +35,7 @@ N/A
 - [axclFinalize](#axclFinalize) must be called explicitly before process exit. Every successful call to [axclInit](#axclInit) increments the internal reference count and must have a matching call to [axclFinalize](#axclFinalize). A failed [axclInit](#axclInit) does not require a matching call.
 - Do not call this function during C++ static or global object destruction, where AXCL runtime dependencies may already have been destroyed.
 - Serialize this call with [axclrtMallocHost](memory_api.md#axclrtMallocHost) and [axclrtFreeHost](memory_api.md#axclrtFreeHost) calls in the process.
+- Returns [AXCL_ERR_RT_UNSUPPORT](reference/error.md#AXCL_ERR_RT_UNSUPPORT) if called from inside the device state callback registered with [axclrtRegDeviceStateCallback](device_api.md#axclrtRegDeviceStateCallback).
 - Releasing the last reference fails if user-created Contexts or Streams remain, including those still held by CCL communicators that have not been finalized. On failure, the reference is kept; fix the cause, such as destroying the remaining objects, and call this function again.
 
 #### Remark
@@ -86,6 +87,7 @@ AXCL_EXPORT axclError axclInit(const char *json);
       axclInit("") -> axclInit("") -> axclFinalize() -> axclFinalize()
   ```
 - [axclInit](#axclInit) and [axclFinalize](#axclFinalize) are thread-safe. Initialization and cleanup in the main thread are recommended.
+- Returns [AXCL_ERR_RT_UNSUPPORT](reference/error.md#AXCL_ERR_RT_UNSUPPORT) if called from inside the device state callback registered with [axclrtRegDeviceStateCallback](device_api.md#axclrtRegDeviceStateCallback).
 - The reference count must be zero before process exit; otherwise, a joinable runtime thread may cause abnormal process termination during static object destruction.
 - Configuration is loaded only while the reference count is zero. A successful call changes the count from zero to one; later calls do not reload configuration until the count returns to zero:
 

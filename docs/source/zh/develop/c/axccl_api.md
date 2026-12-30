@@ -12,7 +12,7 @@ Host 和 Device Worker 使用同一套发布版本。数据提交默认在 Host 
 
 清理成功后可销毁 communicator。应用仍需同步自己提交的消费流，并按 Runtime Stream 接口约定处理通信流的异步错误。若 `axclrtDestroyStream` 首次调用返回尚未读取的异步错误，处理该错误后再次调用可继续销毁 Stream。
 
-**本地流完成约定（与 HCCL / NCCL 对齐）**
+**本地流完成约定**
 
 对于所有在成功路径上已实际入队的原生操作（包括 `AllReduce`、`Reduce`、`Broadcast`、`AllGather`、`ReduceScatter`、`Gather`、`Scatter`、`Barrier`、`AllToAll`、`AllToAllV`、`Send`、`Recv` 及对应的 Group，覆盖单进程与多进程布局、原地与独立缓冲区，以及 `AXCCL_ASYNC_SUBMIT=1` 与 `AXCCL_ASYNC_SUBMIT=0`）：
 
@@ -58,7 +58,7 @@ Host 和 Device Worker 使用同一套发布版本。数据提交默认在 Host 
 - [axCclCommFinalize](#axCclCommFinalize)：终结 communicator 资源，并将 `comm` 标记为不可用。
 - [axCclCommGetAsyncError](#axCclCommGetAsyncError) 读取本 communicator 的异步错误状态。
 - [axCclCommInitAll](#axCclCommInitAll)：在单进程内为每个设备各创建一个 communicator（单线程多设备）。
-- [axCclCommInitRank](#axCclCommInitRank)：按 rank 创建单个 communicator（NCCL 风格的便捷接口）。
+- [axCclCommInitRank](#axCclCommInitRank)：按 rank 创建单个 communicator（[axCclCommInitRootInfo](#axCclCommInitRootInfo) 的便捷别名）。
 - [axCclCommInitRootInfo](#axCclCommInitRootInfo)：用广播的 root info 创建 communicator（推荐的建链路径）。
 - [axCclCommRank](#axCclCommRank)：查询 `comm` 的 rank。
 - [axCclCommRegister](#axCclCommRegister)：注册设备缓冲区以复用本地设备映射资源。
@@ -549,7 +549,7 @@ AX_CCL_EXPORT axclError axCclCommInitAll(axCclComm *comms, int32_t count, const 
 
 ### 2.15. axCclCommInitRank
 
-按 rank 创建单个 communicator（NCCL 风格的便捷接口）。
+按 rank 创建单个 communicator（[axCclCommInitRootInfo](#axCclCommInitRootInfo) 的便捷别名）。
 
 等效于 [axCclCommInitRootInfo](#axCclCommInitRootInfo)；`uniqueId` 即所有 rank 共享的 root info。参数、返回值和说明均与 [axCclCommInitRootInfo](#axCclCommInitRootInfo) 相同。
 
@@ -1158,6 +1158,6 @@ AX_CCL_EXPORT axclError axCclSend(const void *sendbuff, size_t count, axCclDataT
 
 #### 2.33.4. 说明
 
-单进程通信域支持 1 到 4 个 rank、count 为零以及全部存储类型。`peer` 取值范围为 [0, worldSize - 1]。自收发（`peer` 等于本 rank）须在 Group 中配齐匹配的双方，并在 Device 上本地复制。缓冲区为按元素宽度对齐的设备地址；不支持 IN_PLACE。双方 peer 都必须已注册 communicator。只有这两个 peer 执行；其他 rank 无需提交操作。须使用 CommInitRootInfo 时捕获的 Context（CommInitAll 为默认 Context）。重新绑定到另一个或默认的应用 Stream 时，须使用同一 Context，并通过有界查询证明此前所有父级/配对工作均已完成。裸调用成功表示本端已完成提交。调用方须在同步前按相同的逐对顺序提交相容的反向角色/count/类型；裸调用不会在 Host 上重排或暂存。P2P Group 必须包含每笔传输的双方；它可以重排任务，并支持使用独立缓冲区的双向传输。在同一设备上，任何接收范围都不得与该组中的任何发送或其他接收重叠。允许一次匹配自复制的精确别名。P2P/集合操作混合 Group 会在入队前校验完整的阶段和顺序。提交 P2P Group 前，须先完成此前尚未匹配的裸提交；本通信域仍有未匹配的裸 Send/Recv 时，提交 Group 或在其 Device 上切换 Stream 会返回 AXCL_ERR_CCL_INVALID_STATE，且不入队任何操作：先补齐缺失的 peer 调用再重试。若改为在存在未匹配提交时调用 Finalize，通信域将进入终止状态并保留资源。缓冲区、Stream 和 Context 须保持存活直到完成；共享这些设备的其他通信域须串行化。Linux 多进程模式下，裸调用会等待匹配 peer 的单笔调用完成双方提交。纯 P2P Group 在同一通信域中每个进程最多收集 32 个调用，使用同一 Context，可使用该 Context 的一条或多条 Stream。每对 peer 的调用数量须在进程间一致；反向角色/count/类型按各方向 FIFO 顺序匹配，本地交错顺序可以不同。P2P 提交时只有参与的配对（及与其相连的 rank）同步。自动初始化首先要求全部声明的 rank 完成初始化；之后不参与的 rank 可在 P2P 传输期间保持空闲。不支持裸自传输；支持 Group 内匹配的自复制。上述 Group 重叠规则同样适用。P2P 和集合操作须使用不同的多进程 Group。缓冲区必须是调用进程在 communicator 设备上通过 [axclrtMalloc](memory_api.md#axclrtMalloc) 分配的 Device 内存；整个范围须位于同一次分配内。Finalize 仍要求全部 rank 参与。
+单进程通信域支持 1 到 4 个 rank、count 为零以及全部存储类型。`peer` 取值范围为 [0, worldSize - 1]。自收发（`peer` 等于本 rank）须在 Group 中配齐匹配的双方，并在 Device 上本地复制。缓冲区为按元素宽度对齐的设备内存地址；不支持 IN_PLACE。双方 peer 都必须已注册 communicator。只有这两个 peer 执行；其他 rank 无需提交操作。须使用 CommInitRootInfo 时捕获的 Context（CommInitAll 为默认 Context）。重新绑定到另一个或默认的应用 Stream 时，须使用同一 Context，并通过有界查询证明此前所有父级/配对工作均已完成。裸调用成功表示本端已完成提交。调用方须在同步前按相同的逐对顺序提交相容的反向角色/count/类型；裸调用不会在 Host 上重排或暂存。P2P Group 必须包含每笔传输的双方；它可以重排任务，并支持使用独立缓冲区的双向传输。在同一设备上，任何接收范围都不得与该组中的任何发送或其他接收重叠。允许一次匹配自复制的精确别名。P2P/集合操作混合 Group 会在入队前校验完整的阶段和顺序。提交 P2P Group 前，须先完成此前尚未匹配的裸提交；本通信域仍有未匹配的裸 Send/Recv 时，提交 Group 或在其 Device 上切换 Stream 会返回 AXCL_ERR_CCL_INVALID_STATE，且不入队任何操作：先补齐缺失的 peer 调用再重试。若改为在存在未匹配提交时调用 Finalize，通信域将进入终止状态并保留资源。缓冲区、Stream 和 Context 须保持存活直到完成；共享这些设备的其他通信域须串行化。Linux 多进程模式下，裸调用会等待匹配 peer 的单笔调用完成双方提交。纯 P2P Group 在同一通信域中每个进程最多收集 32 个调用，使用同一 Context，可使用该 Context 的一条或多条 Stream。每对 peer 的调用数量须在进程间一致；反向角色/count/类型按各方向 FIFO 顺序匹配，本地交错顺序可以不同。P2P 提交时只有参与的配对（及与其相连的 rank）同步。自动初始化首先要求全部声明的 rank 完成初始化；之后不参与的 rank 可在 P2P 传输期间保持空闲。不支持裸自传输；支持 Group 内匹配的自复制。上述 Group 重叠规则同样适用。P2P 和集合操作须使用不同的多进程 Group。缓冲区必须是调用进程在 communicator 设备上通过 [axclrtMalloc](memory_api.md#axclrtMalloc) 分配的 Device 内存；整个范围须位于同一次分配内。Finalize 仍要求全部 rank 参与。
 
 实卡样例位于 `host/sample/ccl/comm_init_root_info.cpp`（由统一可执行文件 `axcl_sample_ccl` 作为首个用例运行，仅 Linux），在 `-d` 指定的设备（默认全部设备，至少 2 个）上各 fork 一个进程，使用自动选择；rank 0 通过 `axCclGetRootInfo` 生成 root info 并经 pipe 传给其他 rank，各 rank 调用 `axCclCommInitRootInfo` 后执行一次 AllReduce 并在 Host 侧校验结果。已实现的测试覆盖和既有验收不能代替本版本自动引导的实卡验证；本文不声明新 R9 硬件测试通过。

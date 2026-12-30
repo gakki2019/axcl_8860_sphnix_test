@@ -338,7 +338,7 @@ AXCL_EXPORT axclError axclrtRegDeviceStateCallback(axclrtDeviceStateCallback cal
 - 一个进程只保存一个回调函数，再次注册会替换先前的回调函数。
 - 当前进程可见且已激活的设备离线、被移除，或该设备上为当前进程服务的工作进程退出时，会调用该回调函数。
 - 这些事件只上报一次 OFFLINE，直到设备被成功重新打开。工作进程退出并不表示整板故障。
-- 回调函数在运行时线程中执行，而不是在注册回调的线程中执行。回调函数应尽快返回，且不得在回调函数内调用 [axclrtRegDeviceStateCallback](#axclrtRegDeviceStateCallback)。
+- 回调函数在运行时线程中执行，而不是在注册回调的线程中执行。回调函数应尽快返回。在回调函数内调用 [axclInit](system_api.md#axclInit)、[axclFinalize](system_api.md#axclFinalize) 和本接口时返回 [AXCL_ERR_RT_UNSUPPORT](reference/error.md#AXCL_ERR_RT_UNSUPPORT)。
 
 <br>
 
@@ -369,6 +369,7 @@ AXCL_EXPORT axclError axclrtResetDevice(int32_t deviceId);
 
 - 如果设备仍有其他引用，本函数只将引用计数减 1，所有线程（包括调用线程）的 Context 绑定都保持不变，绑定默认 Context 的线程仍以其为当前 Context。
 - 释放最后一个引用时，将等待默认 Stream 中的任务完成，然后销毁默认 Stream 和默认 Context。绑定该默认 Context 的线程变为未绑定状态，不会切换到其他 Context。
+- 如果释放最后一个引用期间设备离线，默认 Stream 中的任务丢失，本函数返回 [AXCL_ERR_RT_DEVICE_OFFLINE](reference/error.md#AXCL_ERR_RT_DEVICE_OFFLINE)。此时设备仍已释放，无需再次调用本函数。
 - 关闭设备的操作需要与进程内的 [axclrtMallocHost](memory_api.md#axclrtMallocHost) 和 [axclrtFreeHost](memory_api.md#axclrtFreeHost) 调用串行执行。
 - 释放最后一个引用前，必须按以下顺序销毁所有显式创建的 Stream 和 Context，否则释放最后一个引用失败：
 

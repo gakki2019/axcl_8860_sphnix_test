@@ -55,7 +55,7 @@ cat /proc/ax_proc/pcie/host/help
 | `cardN/devN/{status,lifecycle,backend}` | `0444` | Inspect per-device runtime status, lifecycle, firmware wait state, and DMA backend |
 | `cardN/devN/{irq,bar,atu,mcap}` | `0444` | Inspect interrupt vectors, BAR (Base Address Register) mappings, outbound ATU (Address Translation Unit) regions, and multi-chip window capability |
 | `cardN/devN/{handshake,keepalive}` | `0444` | Inspect host-device handshake page and heartbeat keepalive state |
-| `cardN/devN/heartbeat_timeout` | `0640` | Enable/disable heartbeat timeout detection or set the displayed timeout value |
+| `cardN/devN/heartbeat_timeout` | `0640` | Enable/disable heartbeat timeout detection or set the timeout window |
 | `cardN/devN/log_level` | `0644` | View or adjust transfer driver (`ax_pcieh_xfer`) log level |
 | `cardN/devN/msg/{status,rings,ports,stats}` | `0444` | Inspect message channel status, ring buffer watermarks, port counts, and traffic/error statistics |
 | `cardN/devN/hdma/{status,channels,queues,tasks,stats,windows}` | `0444` | Inspect HDMA engine state, hardware channels, queues, active tasks, statistics, and windows |
@@ -111,7 +111,7 @@ dev_id  state         generation  io_blocked
 | Field | Description |
 | --- | --- |
 | `module` / `proc_abi` / `role` | Driver module providing the root nodes, proc interface ABI version, and role (`host` on the host side). |
-| `cards` / `card_id` | Number of detected cards and card index (grouped by C2C interconnect). |
+| `cards` / `card_id` | Number of detected cards and card index (grouped by C2C interconnect; when a card is removed, remaining cards retain their original `card_id`, so card IDs may be non-contiguous). |
 | `devices` / `ready_devices` / `error_devices` | Total devices (chips), ready devices, and devices in error or down state. If `devices > ready_devices` or `error_devices > 0`, inspect per-device status nodes. |
 | `dev_id` | Device identifier assigned by the driver to an individual chip. |
 | `domain` / `node_id` / `chip_idx` / `dma_own` | Fault-isolation domain ID in driver topology (not the PCI domain), topology node ID, chip index within the card, and DMA Owner node ID handling DMA transfers. |
@@ -166,13 +166,20 @@ desc_pool_phys=0x43f0700000
 desc_pool_size=1048576
 
 # keepalive
-enabled=0
+enabled=1
 timeout_ms=3000
 interval_ms=1000
 max_missed=3
 missed=0
 timeout_count=0
 last_rx_jiffies=4382446082
+ack_count=128
+ping_raw_ns=123456789000
+ep_rx_raw_ns=987654321000
+ep_tx_raw_ns=987654336000
+ack_raw_ns=123456839000
+max_rtt_ns=85000
+max_ep_ns=20000
 ```
 
 ### 3.1 `status`, `lifecycle`, and `backend` Fields
@@ -196,8 +203,10 @@ last_rx_jiffies=4382446082
 | `host_state` / `slave_state` | Host and device internal handshake state codes (both nonzero when ready). |
 | `slave_dev_id` / `slave_ctrl_id` | Device ID and controller ID reported by the device. `slave_dev_id` should match `dev_id` in `status`. |
 | `desc_pool_phys` / `desc_pool_size` | Physical address and size (in bytes) of the device-side DMA descriptor pool. |
-| `enabled` / `timeout_ms` / `interval_ms` / `max_missed` | Heartbeat timeout detection toggle (`0` disabled by default), configured timeout value, displayed heartbeat interval, and maximum consecutive missed replies (`3`). |
-| `missed` / `timeout_count` / `last_rx_jiffies` | Current consecutive missed heartbeat replies, cumulative timeout count, and kernel jiffies of the last received heartbeat reply. |
+| `enabled` / `timeout_ms` / `interval_ms` / `max_missed` | Timeout policy (default: `1`), configured timeout window, probe interval and consecutive failure threshold (default: 3). |
+| `missed` / `timeout_count` / `last_rx_jiffies` | Consecutive failures, cumulative failures and kernel jiffies of the last valid ACK. |
+| `ack_count` / `max_rtt_ns` / `max_ep_ns` | Successful probes and peak host round-trip and EP processing times (ns). |
+| `ping_raw_ns` / `ep_rx_raw_ns` / `ep_tx_raw_ns` / `ack_raw_ns` | Raw monotonic timestamps (ns) of the last successful probe: host ping send, EP IRQ receive, EP ACK publish, and host ACK receive (independent clocks; never subtract across chips). |
 
 Handshake troubleshooting quick reference:
 
@@ -448,8 +457,9 @@ echo "timeout 5000" | sudo tee /proc/ax_proc/pcie/host/card0/dev0/heartbeat_time
 
 Keep the following current behavior limits in mind:
 
-- Heartbeat timeout detection is **disabled by default** (`enabled=0`, `timeout_ms=3000`). While disabled, missing replies neither increment `missed` / `timeout_count` nor mark the device as `heartbeat_lost`.
-- When enabled, the driver probes the device every `5000 ms` (waiting `500 ms` per reply) and marks the device `heartbeat_lost` after `3` consecutive missed replies. In the current version, `timeout_ms` is stored and displayed for configuration tracking only and does not change the built-in detection cadence; `interval_ms` (`1000`) in `keepalive` is likewise a fixed display value.
+- PCIe host timeout detection is enabled by default (`enabled=1`, `timeout_ms=3000`). Probes and failure counters remain active if manually disabled (`enable 0`), without putting the device into the error state; re-enabling detection resets the consecutive failure count.
+- The host targets one probe every 1000 ms and waits up to one interval per reply. With detection enabled, `ceil(timeout_ms / interval_ms)` consecutive failures trigger `heartbeat_lost`. Scheduling delays can affect detection time. Time synchronization runs on a separate 5000 ms cadence.
+- For the last successful probe, use `ack_raw_ns - ping_raw_ns` for host round-trip time and `ep_tx_raw_ns - ep_rx_raw_ns` for EP IRQ to ACK preparation (older EPs start at thread entry). Never subtract timestamps across chips.
 - If the device explicitly reports a runtime error, the device is marked `peer_runtime_error` regardless of whether timeout detection is enabled.
 
 ### 7.3 Crash Dump Configuration (`sysdump/*`)

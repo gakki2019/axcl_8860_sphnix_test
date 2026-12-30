@@ -81,6 +81,7 @@ AXCL_EXPORT axclError axclrtDestroyStream(axclrtStream stream);
 - Before destroying the Stream, this function waits for all tasks previously submitted to it to complete.
 - If the Stream holds an asynchronous task error that has not been returned yet (see [axclrtSynchronizeStream](#axclrtSynchronizeStream)), this function returns that error and does not destroy the Stream. The error is cleared once returned; call this function again to destroy the Stream.
 - If the device is offline, this function releases the Stream without waiting, because its unfinished tasks have already been aborted.
+- Returns [AXCL_ERR_RT_DEVICE_OFFLINE](reference/error.md#AXCL_ERR_RT_DEVICE_OFFLINE) if the device goes offline while this function waits for the tasks; the Stream is released all the same, so do not call this function again.
 - If the device reports a failure while destroying the Stream, this function returns that error.
 
 #### Remark
@@ -182,8 +183,8 @@ AXCL_EXPORT axclError axclrtSynchronizeStream(axclrtStream stream);
 
 #### Note
 
-- Errors of asynchronous tasks submitted to the Stream, such as [axclrtEngineExecuteAsync](engine_api.md#axclrtEngineExecuteAsync), are reported here rather than by the submitting call. This includes a task the Device rejected because the Stream task queue was full. Only the first such error is returned; it is cleared once returned.
-- Once such an error is recorded, tasks in the Stream that have not started yet are skipped until this call returns the error.
+- Errors of asynchronous tasks submitted to the Stream, such as [axclrtEngineExecuteAsync](engine_api.md#axclrtEngineExecuteAsync), ordinary [axclrtRecordEvent](event_api.md#axclrtRecordEvent), or ordinary [axclrtStreamWaitEvent](event_api.md#axclrtStreamWaitEvent), are reported here rather than by the submitting call. This includes requests the Device rejected before execution (for example because the Stream task queue was full or an Event wait bound to a rejected record). Admission rejections and sequential Stream errors take effect at their Stream submission point so earlier tasks and synchronizations are unaffected; when multiple concurrent asynchronous execution callbacks fail, the first observed error is retained. The retained error is cleared when consumed by a valid (non-expired) synchronization on the Device.
+- Once such an error takes effect in Stream order, ordinary tasks submitted after it are skipped until the retained error is consumed by synchronization; tasks and synchronizations submitted before the failing point are unaffected.
 - An AXCL error code raised on the Device carries [AXCL_ID_DEVICE](reference/macro.md#AXCL_ID_DEVICE) in bits [23:16] instead of [AXCL_ID_HOST](reference/macro.md#AXCL_ID_HOST), so it does not equal the same error code macro expanded in the Host application. Compare bits [15:0] to identify it.
 
 #### Remark

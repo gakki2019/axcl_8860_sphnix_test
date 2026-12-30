@@ -338,7 +338,7 @@ AXCL_EXPORT axclError axclrtRegDeviceStateCallback(axclrtDeviceStateCallback cal
 - Only one callback is stored for the process. Registering another callback replaces the previous one.
 - The callback is invoked when a visible, active device goes offline, is removed, or the worker process serving this process on that device exits.
 - These events report OFFLINE once until the device is successfully reopened. A worker process exit does not imply a board-wide failure.
-- The callback runs on a runtime thread, not on the registering thread. Return from it promptly, and do not call [axclrtRegDeviceStateCallback](#axclrtRegDeviceStateCallback) from inside the callback.
+- The callback runs on a runtime thread, not on the registering thread. Return from it promptly. [axclInit](system_api.md#axclInit), [axclFinalize](system_api.md#axclFinalize) and this function return [AXCL_ERR_RT_UNSUPPORT](reference/error.md#AXCL_ERR_RT_UNSUPPORT) if called from inside the callback.
 
 <br>
 
@@ -369,6 +369,7 @@ AXCL_EXPORT axclError axclrtResetDevice(int32_t deviceId);
 
 - If references remain, this function only decrements the reference count. The Context bindings of all threads, including the calling thread, are unchanged; a thread bound to the default Context keeps it.
 - When the final reference is released, the runtime waits for work in the default Stream to finish, then destroys the default Stream and default Context. Threads bound to the default Context become unbound; no other Context becomes current.
+- Returns [AXCL_ERR_RT_DEVICE_OFFLINE](reference/error.md#AXCL_ERR_RT_DEVICE_OFFLINE) if the device goes offline while the final reference is released and the work in the default Stream is lost; the device is released all the same, so do not call this function again.
 - Serialize device closure with [axclrtMallocHost](memory_api.md#axclrtMallocHost) and [axclrtFreeHost](memory_api.md#axclrtFreeHost) calls in the process.
 - Destroy all explicitly created Streams and Contexts before releasing the final reference, in this order; otherwise, releasing the final reference fails:
 

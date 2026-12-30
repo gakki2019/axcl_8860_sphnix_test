@@ -110,6 +110,7 @@ AXCL_EXPORT axclError axclrtDestroyContext(axclrtContext context);
 
 - 调用本函数前，必须先销毁在该 Context 中显式创建的所有 Stream，否则本函数失败，且 Context 不会被销毁。
 - 本函数会阻塞等待 Context 的默认 Stream 中的任务完成，然后自动销毁默认 Stream。
+- 如果等待这些任务期间设备离线，本函数返回 [AXCL_ERR_RT_DEVICE_OFFLINE](reference/error.md#AXCL_ERR_RT_DEVICE_OFFLINE)。此时 Context 仍已销毁、引用已释放，无需再次调用本函数。
 - 设备端销毁默认 Stream 或 Context 失败时，本函数返回设备端错误码。若默认 Stream 已销毁而 Context 销毁失败，默认 Stream 不会恢复。
 - 成功销毁 Context 后，运行时会删除所有线程中指向该 Context 的绑定。当前 Context 被销毁的线程变为未绑定状态：之前的 Context 和默认 Context 都不会重新成为当前 Context。之后调用需要当前 Context 的接口前，须先调用 [axclrtSetCurrentContext](#axclrtSetCurrentContext) 或 [axclrtSetDevice](device_api.md#axclrtSetDevice)。
 - 本函数会释放该 Context 持有的设备激活引用。如果这是最后一个引用，设备将被关闭；此类调用需要与进程内的 [axclrtMallocHost](memory_api.md#axclrtMallocHost) 和 [axclrtFreeHost](memory_api.md#axclrtFreeHost) 调用串行执行。如果该引用已被未配对的 [axclrtResetDevice](device_api.md#axclrtResetDevice) 释放，Context 仍会被销毁，但本函数返回错误。

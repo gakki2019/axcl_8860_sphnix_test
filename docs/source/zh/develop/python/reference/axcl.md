@@ -38,7 +38,7 @@ axclError axclInit(const char *json);
 
 #### 2.1.3. 返回值
 
-- `ret`: *int* — 成功。失败。
+- `ret`: *int* — 成功。失败。在设备状态回调函数内调用时返回 AXCL_ERR_RT_UNSUPPORT。
 
 #### 2.1.4. 说明
 
@@ -78,7 +78,7 @@ axclError axclFinalize(void);
 
 #### 2.2.3. 返回值
 
-- `ret`: *int* — 成功。失败。
+- `ret`: *int* — 成功。失败。在设备状态回调函数内调用时返回 AXCL_ERR_RT_UNSUPPORT。
 
 #### 2.2.4. 说明
 

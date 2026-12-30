@@ -438,5 +438,5 @@ axclrtDestroyEvent(start);
 - 不同 Device 之间不能通过 Event 建立同步关系；
 - Event 记录点和等待点都是 Stream FIFO 中的异步任务，API 成功返回不表示 Event 已经进入 signaled 状态；
 - [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) 会阻塞 Host 调用线程，直到 Event 进入 signaled 状态；[axclrtEventQuery](../c/event_api.md#axclrtEventQuery) 以非阻塞方式查询其状态；
-- 如果 Device 拒绝某个记录点（例如 Stream 任务队列已满），该次记录仍会结束并释放其等待方。错误由执行记录的 Stream 的下一次同步报告，而不是由等待方 Stream 报告；
-- Event 的状态保存在 Device 侧，Host 侧句柄仅用于标识该 Event。
+- 对于普通 Event，如果 Device 在入队阶段拒绝某个记录点（例如 Stream 任务队列已满），后续对该 Event 的查询与等待会返回错误；若记录所在的 Stream 存在，错误同时按首次异步错误优先规则由后续成功到达同步点的 Stream 同步获取。对于 IPC Event，`axclrtRecordEvent` 会等待 Worker 受理入队并直接返回拒绝结果，不污染 Stream 粘性错误；失败后应中止对端通知。已受理的记录在所在 Stream 被强行销毁时会取消并释放等待方；
+- Event 的状态保存在 Device 侧，Host 侧句柄仅用于标识该 Event 及其 Record 应答模式。

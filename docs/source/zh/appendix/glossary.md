@@ -5,9 +5,9 @@
 | AXCL | 面向 AXERA AI 设备的 Host 侧开发套件。 |
 | Host | 运行用户应用和 AXCL Host 侧库的主控系统。 |
 | Device | AXCL 管理的 AXERA AI 计算设备，也是 Runtime API 中表示该设备的对象。一个设备即一颗 AXERA 芯片。AXCL API 的 `deviceId` / `device_id` 是逻辑设备号，按 [AXCL_VISIBLE_DEVICES](environment_variables.md#AXCL_VISIBLE_DEVICES) 映射到物理设备。 |
-| Card | 加速卡，即通过 C2C 相互连接的一组设备。一张卡可包含多个设备；「卡」不指代单个设备。不同设备之间的 Device-to-Device 拷贝仅在同一张卡内支持。在 `axcl-smi` 概览的 `Card/Dev` 列中，`Card` 是卡号，`Dev` 是设备索引；`axcl-smi topo -c` 和 `axcl-smi fw` 子命令的 `-c` 均按卡号指定目标，而 `axcl-smi` 与 `axcl-collect-logs` 的 `-d` 参数均为设备索引。 |
-| devPtr | Runtime API 使用的不透明 Device 内存句柄，不可在 Host 侧直接解引用，也并非 Device PA。 |
-| Device PA | Device 内存的物理地址，供 NATIVE API 和 Device 硬件使用。句柄（`devPtr`）与 Device PA / VA 之间用 [axclrtMemGetDevAddr](../develop/c/memory_api.md#axclrtMemGetDevAddr) 和 [axclrtMemMapDevAddr](../develop/c/memory_api.md#axclrtMemMapDevAddr) 转换。 |
+| Card | 加速卡，即通过 C2C 相互连接的一组设备。一张卡可包含多个设备；「卡」不指代单个设备。不同设备之间的 Device-to-Device 拷贝仅在同一张卡内支持。有卡被移除后，其余在位卡保持原有卡号（卡号可能不连续）。在 `axcl-smi` 概览的 `Card/Dev` 列中，`Card` 是卡号，`Dev` 是设备索引；`axcl-smi topo`、`axcl-smi fw` 和 `axcl-smi reboot` 的 `-c` 均按卡号指定目标，而 `axcl-smi`（含 `fw`、`reboot` 等子命令）与 `axcl-collect-logs` 的 `-d` 参数均为设备索引。 |
+| devPtr | AXCL Runtime 管理的设备内存地址，用于 AXCL API，支持在单块内存范围内进行字节偏移运算。不可在 Host 侧解引用，也并非 Device PA 或 Device VA。 |
+| Device PA | Device 内存的物理地址，供 NATIVE API 和 Device 硬件使用。设备内存地址（`devPtr`）与 Device PA / VA 之间用 [axclrtMemGetDevAddr](../develop/c/memory_api.md#axclrtMemGetDevAddr) 和 [axclrtMemMapDevAddr](../develop/c/memory_api.md#axclrtMemMapDevAddr) 转换。 |
 | Device VA | Device 内存在 Device 侧进程中的虚拟地址，由 NATIVE API 提供，供 Device CPU 访问。可能没有（为 0），例如通过 IPC 导入的内存。 |
 | Local Device | 本片设备，指主控芯片自身就是 AX8860 且直接运行 AXCL Host 组件时的本机设备侧（不经过 PCIe 连接独立加速卡）。 |
 | Runtime | AXCL 运行时层，负责设备、资源、任务和同步管理。 |
@@ -17,7 +17,7 @@
 | Event | 用于任务进度记录、耗时统计和 stream 间同步的对象。 |
 | RPC | Remote Procedure Call，远程过程调用。AXCL 将 Host 侧的 API 调用作为请求转发给 Device，由 Device 执行并返回结果。 |
 | NATIVE SDK | Device 侧的媒体与系统 SDK（如 `sys`、`ivps`、`ive`、`vdec`、`venc`、`audio`、`dmadim`）。AXCL 通过 NATIVE API 将其提供给 Host 应用。 |
-| IPC | Inter-Process Communication，进程间通信。在 AXCL 中可用于在同一主控的不同进程之间共享同设备的内存句柄（IPC Memory）或同步事件（IPC Event）。 |
+| IPC | Inter-Process Communication，进程间通信。在 AXCL 中可用于在同一主控的不同进程之间共享同设备的设备内存地址（IPC Memory）或同步事件（IPC Event）。 |
 | C2C | Chip-to-Chip，同一张加速卡内多个 AXERA 设备之间的片间高速互连。同卡内跨设备的 Peer Access 拷贝、集合通信和对称共享内存均依托 C2C 互连。 |
 | AXCCL | AXCL 集合通信库，在同一可达 C2C 域（同卡）的多个设备之间提供 AllReduce、AllGather、ReduceScatter、Broadcast、AllToAll、Send/Recv 等集合与点对点通信能力。 |
 | AXSHMEM | AXCL 对称共享内存库，在同一可达 C2C 域（同卡）的多个设备之间提供对称堆分配、单边 Put/Get、信号同步与栅栏等细粒度通信能力。 |

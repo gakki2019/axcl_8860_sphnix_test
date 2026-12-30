@@ -438,5 +438,5 @@ axclrtDestroyEvent(start);
 - Different Devices cannot establish synchronization through Event.
 - Event record and wait points are asynchronous tasks in the Stream FIFO. A successful API return does not mean the Event has been signaled.
 - [axclrtSynchronizeEvent](../c/event_api.md#axclrtSynchronizeEvent) blocks the calling Host thread until the Event is signaled; [axclrtEventQuery](../c/event_api.md#axclrtEventQuery) checks the status without blocking.
-- If the Device rejects a record point, for example because the Stream task queue is full, the record still ends and releases its waiters. The error is reported by the next synchronization of the recording Stream, not by the waiting Stream.
-- Event state is kept on the Device. The Host-side handle only identifies the Event.
+- For an ordinary Event, if the Device rejects a record point before enqueue (for example because the Stream task queue is full), later query and wait calls on that Event return an error, and when the recording Stream exists the error is also captured under first-error-wins sticky-error rules for a subsequent Stream synchronization that reaches its sync point. For an IPC Event, `axclrtRecordEvent` waits for Worker enqueue acceptance and returns any rejection directly without setting a Stream sticky error; abort handoff on failure. An already-accepted record dropped when its Stream is destroyed still releases waiters.
+- Event state is kept on the Device. The Host-side handle identifies the Event and its Record acknowledgement mode.

@@ -591,7 +591,7 @@ YOLOv5 解码 kernel 要求的 head 个数，对应 stride 8、16 和 32。
 
 ## 50. AX_CCL_ROOT_INFO_BYTES
 
-建链 root info 字节块的大小（字节）。这是稳定的传输格式常量：它属于公开 ABI，并在各 rank 之间交换，因此修改它属于不兼容变更（如需扩大，须新增带版本号的结构体）。对应 NCCL 的 uniqueId。
+建链 root info 字节块的大小（字节）。这是稳定的传输格式常量：它属于公开 ABI，并在各 rank 之间交换，因此修改它属于不兼容变更（如需扩大，须新增带版本号的结构体）。
 
 ```c
 #define AX_CCL_ROOT_INFO_BYTES 128
@@ -728,4 +728,14 @@ axclError rc = axclrtSynchronizeStream(stream);
 if (rc == AX_SHMEM_DEVICE_ERROR(AXCL_ERR_SHMEM_TIMEOUT)) {
     /* 这条流收到了 Worker 信号等待的超时错误。 */
 }
+```
+
+<br>
+
+<a id="AXCL_ENGINE_STREAM_VERSION"></a>
+
+## 61. AXCL_ENGINE_STREAM_VERSION
+
+```c
+#define AXCL_ENGINE_STREAM_VERSION (1U)
 ```

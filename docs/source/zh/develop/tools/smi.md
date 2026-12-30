@@ -1,6 +1,6 @@
 # axcl-smi
 
-`axcl-smi` 是 AXCL 的设备管理命令行工具，在主控上运行，用于查看设备状态、查询与在线升级板载 SPL 固件、在设备上执行命令、在主控和设备之间传输文件，以及收集设备日志。
+`axcl-smi` 是 AXCL 的设备管理命令行工具，在主控上运行，用于查看设备状态、查询与在线升级板载 SPL 固件、复位重启加速卡或单颗独立设备、在设备上执行命令、在主控和设备之间传输文件，以及收集设备日志。
 
 
 ## 1. 功能概述
@@ -15,7 +15,8 @@
 | 日志收集   | 把设备日志打包下载到主控，可收集单个设备，也可用 `--all` 收集全部设备。                     |
 | 设备数量   | 以单个整数输出设备数量，供脚本使用。                                                       |
 | 拓扑查询   | 显示各卡在主控 PCIe 树中的位置、芯片间的 C2C 互联关系，以及设备两两之间的互联类型。          |
-| 固件管理   | 查询 PCIe 加速卡的板载 SPL 固件版本与 A/B 槽位状态，或整卡在线升级板载 SPL 固件（仅 64 位 Linux 主控）。 |
+| 固件管理   | 查询 PCIe 加速卡或单设备的板载 SPL 固件版本与 A/B 槽位状态，或按整卡／单颗独立设备在线升级板载 SPL 固件（仅 64 位 Linux 主控）。 |
+| 设备/整卡重启 | 复位重启指定的 PCIe 加速卡或单颗独立设备，并等待其重新上线（仅 Linux 主控）。             |
 
 
 ## 2. 命令总览
@@ -24,25 +25,26 @@
 axcl-smi [command [args...]] [options]
 ```
 
-| 命令          | 说明                                     | 是否必须指定 `-d` |
+| 命令          | 说明                                     | 目标选择参数 |
 | ------------- | ---------------------------------------- | ----------------- |
-| （无命令）    | 显示设备概览；指定 `-n` 时进入实时监控   | 否                |
-| `info`        | 显示设备详情                             | 否                |
-| `watch`       | 实时监控设备状态                         | 否                |
-| `sh`          | 在设备上执行 shell 命令                  | 是                |
-| `push`        | 上传文件或目录到设备                     | 是                |
-| `pull`        | 从设备下载文件或目录                     | 是                |
-| `collect-log` | 收集设备日志并下载到主控                 | 是（或 `--all`）  |
-| `query-device-count` | 以纯整数输出设备数量              | 否                |
-| `topo`        | 显示卡的拓扑                             | 否（不支持 `-d`） |
-| `fw status`   | 显示卡的板载 SPL 版本与 A/B 槽位状态     | 否（不支持 `-d`） |
-| `fw update`   | 在线升级指定卡全部芯片的板载 SPL 固件    | 否（不支持 `-d`，需 `-c`） |
+| （无命令）    | 显示设备概览；指定 `-n` 时进入实时监控   | `-d` 可选 |
+| `info`        | 显示设备详情                             | `-d` 可选 |
+| `watch`       | 实时监控设备状态                         | `-d` 可选 |
+| `sh`          | 在设备上执行 shell 命令                  | 必须 `-d` |
+| `push`        | 上传文件或目录到设备                     | 必须 `-d` |
+| `pull`        | 从设备下载文件或目录                     | 必须 `-d` |
+| `collect-log` | 收集设备日志并下载到主控                 | 必须 `-d` 或 `--all` |
+| `query-device-count` | 以纯整数输出设备数量              | 忽略 `-d` |
+| `topo`        | 显示卡的拓扑                             | `-c` 可选（不支持 `-d`） |
+| `fw status`   | 显示卡或指定设备的板载 SPL 版本与 A/B 槽位状态 | `-c` 或 `-d` 可选（互斥） |
+| `fw update`   | 在线升级整卡或单颗独立设备的板载 SPL 固件 | 必须 `-c` 或 `-d`（互斥） |
+| `reboot`      | 复位重启整卡或单颗独立设备               | 必须 `-c` 或 `-d`（互斥） |
 
 全局选项：
 
 | 选项               | 默认值 | 说明                                                                                                                       |
 | ------------------ | ------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `-d`、`--device`   | 无     | 设备索引，从 `0` 开始。`info`、`watch` 和概览不指定时显示所有设备；`sh`、`push`、`pull` 必须指定一个设备；`collect-log` 需指定 `-d` 或 `--all`；`topo`、`fw` 不支持此选项。 |
+| `-d`、`--device`   | 无     | 设备索引，从 `0` 开始。`info`、`watch` 和概览不指定时显示所有设备；`sh`、`push`、`pull` 必须指定一个设备；`collect-log` 需指定 `-d` 或 `--all`；`fw status`、`fw update`、`reboot` 可用 `-d` 指定单个设备（与 `-c` 互斥）；`topo` 不支持此选项。 |
 | `-n`、`--interval` | `2`    | 实时监控的刷新间隔，单位为秒，`0` 按 `2` 秒处理。                                                                          |
 | `-v`、`--version`  | --     | 显示版本并退出。                                                                                                           |
 | `-h`、`--help`     | --     | 显示帮助并退出。                                                                                                           |
@@ -81,7 +83,7 @@ root:/# axcl-smi
 
 | 字段                   | 说明                                               |
 | ---------------------- | -------------------------------------------------- |
-| `Card/Dev`             | `<物理卡号>/<设备索引>`。物理卡号由驱动按 C2C 互联关系划分，经 C2C 互联的芯片属于同一张卡；卡号未知时显示 `-`。行按卡号、设备索引排序，同一张卡的设备之间用虚线分隔，每张卡结束处用粗线分隔。 |
+| `Card/Dev`             | `<物理卡号>/<设备索引>`。物理卡号由驱动按 C2C 互联关系划分，经 C2C 互联的芯片属于同一张卡；卡号未知时显示 `-`。有卡被移除后，其余卡保留原物理卡号（卡号可能不连续）。行按卡号、设备索引排序，同一张卡的设备之间用虚线分隔，每张卡结束处用粗线分隔。 |
 | `Name`                 | 芯片型号，最多显示 8 个字符。                      |
 | `Firmware`             | 设备固件版本。                                     |
 | `Driver`               | 主控驱动版本。                                     |
@@ -314,7 +316,7 @@ axcl-smi topo [-c <card_id>] [-m | -t]
 
 | 选项             | 说明                                                                 |
 | ---------------- | -------------------------------------------------------------------- |
-| `-c`、`--card`   | 只显示指定的卡。卡号从 `0` 开始，与概览中 `Card/Dev` 的卡号一致。     |
+| `-c`、`--card`   | 只显示指定的卡。卡号从 `0` 开始，与概览中 `Card/Dev` 的卡号一致；有卡移除后卡号可能不连续，可先执行 `axcl-smi topo` 查看实际卡号。 |
 | `-m`、`--matrix` | 只显示互联矩阵和图例。                                               |
 | `-t`、`--tree`   | 只显示拓扑树。                                                       |
 
@@ -360,7 +362,7 @@ Legend:
 
 输出说明：
 
-- 卡由驱动按 C2C 互联关系划分。没有 C2C 互联的芯片各自是一张卡，即使它们位于同一个 PCIe Switch 下。
+- 卡由驱动按 C2C 互联关系划分。没有 C2C 互联的芯片各自是一张卡，即使它们位于同一个 PCIe Switch 下。有卡被移除后，其余在位卡保持原有卡号不重排（卡号集合可能不连续）；新接入的卡会优先复用最小的空闲卡号。
 - 拓扑树从主控的 Root Port 开始，依次列出 PCIe Switch、Switch 端口和芯片。直连主控的芯片显示 PCIe 地址和链路速率；经 C2C 互联的芯片挂在为它代理主控访问的芯片之下，显示 `C2C(<C2C 芯片 ID>)` 及其到该芯片的跳数。在 PCIe 拓扑中，代理其他 C2C 芯片访问的芯片行会标注 `DMA Owner`（`Local SoC` 芯片不显示该标记）。
 - AX8860 作为主控时，运行 AXCL 的本片芯片单独成一张卡，挂在 `Local SoC` 下，`Mode` 为 `Local SoC`。有芯片经 C2C 与它互联时，这些芯片挂在本片之下，`Mode` 显示 `Local SoC + C2C (<类型>)`，`<类型>` 为上报的 C2C 拓扑（`SINGLE`、`CHAIN`、`RING` 或 `MESH`，未上报时为 `unknown`）。对于 PCIe 卡，若驱动上报了 C2C 拓扑类型，`Mode` 同样显示上报的类型（如 `PCIe Switch + C2C (CHAIN)`），未上报时回退为 `RING`。环上有芯片掉线时上报为 `CHAIN`。
 - 图例只在拓扑中有直连主控的芯片时显示 PCIe 各行，只在有本片芯片时显示 `Local` 行。
@@ -374,19 +376,22 @@ Legend:
 `fw` 子命令用于查询和在线升级 PCIe 加速卡的板载 NOR Flash 引导固件（SPL，支持 A/B 双槽切换与试跑核验）。
 
 - 仅支持 64 位 Linux 主控；不支持本片设备（Local Device）。
-- 仅按物理卡号 `-c <card_id>` 操作，不支持 `-d`。
+- 支持按物理卡号 `-c <card_id>` 或按设备索引 `-d <device>` 选择目标（两者互斥）。其中 `fw update -d <device>` 仅支持可独立操作的 PCIe 设备；C2C 级联卡上的芯片（含代理 C2C 芯片访问的主控直连芯片及经 C2C 互联的芯片）须使用 `-c <card_id>` 整卡升级。
 
 ### 11.1 查询固件状态（`fw status`）
 
-`fw status` 显示各卡的板载 SPL 固件版本、当前运行槽位、目标活动槽位及 A/B 槽位元数据：
+`fw status` 显示各卡或指定设备的板载 SPL 固件版本、当前运行槽位、目标活动槽位及 A/B 槽位元数据：
 
 ```text
-axcl-smi fw status [-c <card_id>]
+axcl-smi fw status [-c <card_id> | -d <device>]
 ```
 
-| 选项           | 说明                                                                   |
-| -------------- | ---------------------------------------------------------------------- |
-| `-c`、`--card` | 只显示指定的卡。卡号从 `0` 开始，与概览中 `Card/Dev` 的卡号一致；不指定时列出所有卡。 |
+| 选项             | 说明                                                                   |
+| ---------------- | ---------------------------------------------------------------------- |
+| `-c`、`--card`   | 只显示指定的卡。卡号与概览中 `Card/Dev` 的卡号一致（有卡移除后可能不连续）；与 `-d` 互斥。 |
+| `-d`、`--device` | 只显示指定设备所在卡的卡级信息及该设备的芯片行；与 `-c` 互斥。          |
+
+不指定 `-c` 与 `-d` 时列出所有卡。
 
 示例（包含一张 4 芯 PCIe 加速卡和一张本片设备卡）：
 
@@ -421,33 +426,38 @@ Card 1
 
 ### 11.2 在线升级固件（`fw update`）
 
-`fw update` 对指定加速卡上的**全部芯片**同步写入新 SPL 到备用槽、复位试跑并核验，全部芯片核验通过后提交新槽位：
+`fw update` 对指定加速卡的**全部芯片**（`-c <card_id>`）或**单颗独立设备**（`-d <device>`）写入新 SPL 到备用槽、复位试跑并核验，核验通过后提交新槽位：
 
 ```text
-axcl-smi fw update -c <card_id> [-f | --force] <image>
+axcl-smi fw update (-c <card_id> | -d <device>) [-f | --force] <image>
 ```
 
-| 选项 / 参数    | 说明                                                                                              |
-| -------------- | ------------------------------------------------------------------------------------------------- |
-| `-c`、`--card` | 必填。目标物理卡号，从 `0` 开始。升级始终作用于该卡的全部芯片。                                     |
-| `-f`、`--force` | 强制执行：忽略正在使用该卡的 AXCL 进程；同时允许传入不含板型元数据的裸 SPL `.bin` 镜像。           |
-| `<image>`      | 必填。固件镜像路径。推荐使用与加速卡型号匹配的 `.axp` 固件包；配合 `--force` 时也支持已签名的裸 SPL `.bin`。 |
+| 选项 / 参数      | 说明                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------- |
+| `-c`、`--card`   | 目标物理卡号（与 `-d` 二选一）。升级作用于该卡的全部芯片。                                          |
+| `-d`、`--device` | 目标设备索引（与 `-c` 二选一）。仅升级该单颗独立 PCIe 设备（如单芯卡或直连主控且下方无 C2C 级联芯片的芯片）；本片设备与 C2C 级联芯片不支持单独升级，须改用 `-c <card_id>`。 |
+| `-f`、`--force`  | 强制执行：忽略正在使用目标卡或目标设备的 AXCL 进程；同时允许传入不含板型元数据的裸 SPL `.bin` 镜像。 |
+| `<image>`        | 必填。固件镜像路径。推荐使用与加速卡型号匹配的 `.axp` 固件包；配合 `--force` 时也支持已签名的裸 SPL `.bin`。 |
 
 ```{warning}
 - 执行 `fw update` 需要 root 权限。
-- 升级会**复位整张加速卡**并中断该卡上所有正在运行的任务，过程可能持续数分钟（视卡上芯片数量而定）。**期间请勿断电、重启主机或热拔插加速卡**；命令会自动忽略 `Ctrl+C` 直至升级结束并输出摘要。
-- 升级前请先停止使用目标卡的业务进程。使用 `-f` / `--force` 强制升级时，正在运行中的业务进程不会自动恢复，升级后必须重启对应进程。
-- 请勿对同一张卡并发执行多个 `fw update`，也不要同时通过其他固件升级或烧录工具操作同一张卡，否则后发起的命令可能在前者完成后再次复位并刷写。
+- 升级会**复位目标卡（`-c`）或目标设备（`-d`）**并中断其上所有正在运行的任务，过程可能持续数分钟（视芯片数量而定）。**期间请勿断电、重启主机或热拔插加速卡**；命令会自动忽略 `Ctrl+C` 直至升级结束并输出摘要。
+- 升级前请先停止使用目标的业务进程。使用 `-f` / `--force` 强制升级时，正在运行中的业务进程不会自动恢复，升级后必须重启对应进程。
+- 请勿对同一张卡并发执行 `fw update` 或 `reboot`，也不要同时通过其他固件升级或烧录工具操作同一张卡。
 - 强烈推荐使用与板卡型号配套的 `.axp` 固件包，工具会在复位前校验包完整性和板型（如 1 芯 / 4 芯）是否匹配；裸 SPL `.bin` 不包含板型信息，仅在确认镜像与硬件完全一致时配合 `--force` 使用。
 ```
 
-示例（以 4 芯卡升级为例）：
+示例：
 
 ```bash
+# 整卡升级 0 号卡（如 4 芯卡）
 sudo axcl-smi fw update -c 0 ./AX8860_card_pcie_4c_V0.12.0.axp
+
+# 单独升级 0 号独立 PCIe 设备（如单芯卡或 PCIe Switch 下的独立芯片）
+sudo axcl-smi fw update -d 0 ./AX8860_card_pcie_1c_V0.12.0.axp
 ```
 
-实时进度输出到 `stderr`（终端和重定向到文件格式一致；单芯卡在提交阶段只显示 `commit`；示例中的时间戳仅用于说明输出格式，实际耗时视板卡与环境而定）：
+整卡升级时，实时进度输出到 `stderr`（终端和重定向到文件格式一致；单芯卡在提交阶段只显示 `commit`；示例中的时间戳仅用于说明输出格式，实际耗时视板卡与环境而定）：
 
 ```text
 axcl-smi: updating SPL of card 0. This may take several minutes; do not power off the host.
@@ -465,7 +475,7 @@ axcl-smi: updating SPL of card 0. This may take several minutes; do not power of
 [  165.7s] resuming card
 ```
 
-结果摘要输出到 `stdout`：
+整卡升级结果摘要输出到 `stdout`：
 
 ```text
 Card 0 Firmware Update
@@ -477,15 +487,72 @@ Card 0 Firmware Update
   Result         : SUCCESS (SPL committed; card is reloading firmware in background)
 ```
 
+使用 `-d <device>` 单设备升级时，进度提示首行为 `axcl-smi: updating SPL of device <device>...`，恢复阶段显示 `resuming device`，结果摘要标题为 `Device <device> Firmware Update`，结果说明中的对象相应显示为 `device`（例如 `SUCCESS (SPL committed; device is reloading firmware in background)`）。
+
 说明：
 
-- **A/B 试跑与自动回滚**：写入备用槽后，卡会复位进入新槽试跑并逐芯片核验。若任意芯片未能正常启动新槽，卡会自动回滚到原来的稳定槽，摘要中会标注 `ROLLED BACK` 并返回非 `0`。
-- **退出码与后台重载**：仅当全部芯片成功写入并提交时返回 `0`；其他失败、回滚或部分提交情况均返回非 `0`。**退出码 `0` 仅表示板载 SPL 已提交，不代表卡上系统固件与业务服务已立即可用**——命令返回后，加速卡会在后台重新加载系统固件。自动化脚本应等待设备恢复可用（例如执行不带子命令的 `axcl-smi` 或 `axcl-smi info` 正常返回）后再启动业务。
+- **A/B 试跑与自动回滚**：写入备用槽后，目标卡或设备会复位进入新槽试跑并核验。若任意目标芯片未能正常启动新槽，会自动回滚到原来的稳定槽，摘要中会标注 `ROLLED BACK` 并返回非 `0`。
+- **退出码与后台重载**：仅当目标芯片全部成功写入并提交时返回 `0`；其他失败、回滚或部分提交情况均返回非 `0`。**退出码 `0` 仅表示板载 SPL 已提交，不代表设备系统固件与业务服务已立即可用**——命令返回后，目标卡或设备会在后台重新加载系统固件。自动化脚本应等待设备恢复可用（例如执行不带子命令的 `axcl-smi` 或 `axcl-smi info` 正常返回）后再启动业务。
 - **裸 `.bin` 摘要**：使用 `--force` 刷写裸 SPL `.bin` 时，摘要中的 `AXP Entry` 行会改为 `Image Size : <字节数> bytes (raw SPL)`。
-- **升级期间的其他命令**：升级期间卡上设备暂时离线，此时执行其他 `axcl-smi` 命令（含 `fw status`）可能等待至卡重载上线或初始化超时报错，其中 `fw` 子命令还会附带提示“卡可能离线、停留在 SPL 或正在升级”。
-- **升级后核验**：待卡恢复在线后，执行 `axcl-smi fw status -c <card_id>`（或 `axcl-smi info`），确认各芯片 SPL 版本已更新、运行槽位已切换且无 `(trial)` 标记。
+- **升级期间的其他命令**：升级期间受影响的设备暂时离线，此时执行其他 `axcl-smi` 命令（含 `fw status`）可能等待至目标重载上线或初始化超时报错，其中 `fw` 子命令还会附带提示“卡可能离线、停留在 SPL 或正在升级”。
+- **升级后核验**：待目标恢复在线后，执行 `axcl-smi fw status -c <card_id>`（或 `axcl-smi fw status -d <device>`、`axcl-smi info`），确认 SPL 版本已更新、运行槽位已切换且无 `(trial)` 标记。
 
-## 12. 相关环境变量
+## 12. 设备与整卡重启（`reboot`）
+
+`reboot` 用于复位重启指定的 PCIe 加速卡或单颗独立 PCIe 设备，并等待目标芯片重新加载系统固件并恢复在线（`ONLINE`）。
+
+- 仅支持 Linux 主控；不支持本片设备（Local Device）。
+- 执行 `reboot` 需要 root 权限。
+
+```text
+axcl-smi reboot (-c <card_id> | -d <device>) [-f | --force]
+```
+
+| 选项             | 说明                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------- |
+| `-c`、`--card`   | 目标物理卡号（与 `-d` 二选一）。复位该卡的全部芯片并等待全部芯片重新上线。                          |
+| `-d`、`--device` | 目标设备索引（与 `-c` 二选一）。仅复位该单颗独立 PCIe 设备并等待其重新上线；本片设备与 C2C 级联芯片（含代理 C2C 芯片访问的主控直连芯片及经 C2C 互联的芯片）不支持单独重启，须改用 `-c <card_id>`。 |
+| `-f`、`--force`  | 强制执行：忽略目标卡或目标设备上正在运行的 AXCL 进程。                                             |
+
+```{warning}
+- `reboot` 会中断目标卡或目标设备上所有正在运行的任务。执行前请先停止业务进程；若使用 `-f` / `--force` 强制重启，原有业务会话不会自动恢复，重启完成后需重新启动相关进程。
+- `-f` / `--force` 仅用于绕过活动 AXCL 进程占用检查，不能绕过 root 权限要求、同卡并发重启／固件升级互斥保护或单设备拓扑限制。
+- 请勿对同一张卡并发执行 `reboot` 或 `fw update`。
+```
+
+示例：
+
+```bash
+# 整卡重启 0 号卡
+sudo axcl-smi reboot -c 0
+
+# 重启 0 号独立 PCIe 设备
+sudo axcl-smi reboot -d 0
+
+# 忽略当前活动 AXCL 进程强制重启 0 号卡
+sudo axcl-smi reboot -c 0 --force
+```
+
+输出示例：
+
+```text
+axcl-smi: rebooting card 0...
+Card 0 rebooted and returned ONLINE.
+```
+
+单设备重启成功时输出：
+
+```text
+axcl-smi: rebooting device 0...
+Device 0 rebooted and returned ONLINE.
+```
+
+说明：
+
+- 命令触发复位后会等待目标设备重新上线（最长约 60 秒）。成功上线返回 `0`；若等待超时，命令会提示复位已触发但等待上线超时并返回非 `0`，可稍后通过 `axcl-smi` 或主控 `dmesg` 确认设备状态。
+- 整卡或单设备重启后，主控上原有卡号与设备索引的可用性可通过 `axcl-smi` 或 `axcl-smi topo` 确认；重启完成后建议执行 `axcl-smi` 确认设备侧服务已正常响应。
+
+## 13. 相关环境变量
 
 | 环境变量                                                                                           | 说明                                                         |
 | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -494,7 +561,7 @@ Card 0 Firmware Update
 | [AXCL_HOST_CONSOLE_LEVEL](../../appendix/environment_variables.md#AXCL_HOST_CONSOLE_LEVEL)         | 设置后在终端显示 Runtime 日志，用于排查问题。                |
 | [AXCL_HOST_LOG_DIR](../../appendix/environment_variables.md#AXCL_HOST_LOG_DIR)                     | 主控日志目录，出错提示中给出的日志路径即在此目录下。         |
 
-## 13. 故障排查
+## 14. 故障排查
 
 显示设备信息时，某项字段获取失败不会中断输出，而是把该项显示为 `--`，并在 stderr 提示原因和 Runtime 日志位置；这种情况不影响命令返回值。若多设备场景下部分设备未通过连通性预检（如无响应、离线或 `slave_daemon` 未运行），工具仍会继续显示其余可达设备，但最终返回非 `0`。
 
@@ -517,25 +584,34 @@ Card 0 Firmware Update
 | `pull: cannot write '<路径>': ...`                           | 主控上的目标位置无法写入；或使用 `-r` 时目标的上一级目录不存在 | 改用有写权限的目标路径，或先创建缺失的上一级目录。              |
 | `'topo' does not support -d; use -c <card_id>`               | `topo` 指定了 `-d`                         | 改用 `-c <card_id>`。                                           |
 | `'topo' accepts either -m or -t, not both`                   | 同时指定了 `-m` 和 `-t`                    | 只保留其中一个。                                                |
-| `axcl-smi: invalid card id N, card count M`                  | `-c` 指定的卡号不存在                      | 先执行 `axcl-smi topo` 或 `axcl-smi fw status` 查看实际卡号。   |
+| `axcl-smi: card id N not found (card count M)`               | `-c` 指定的卡号不存在（有卡移除后卡号可能不连续） | 先执行 `axcl-smi topo` 或 `axcl-smi fw status` 查看实际卡号。   |
 | `axcl-smi: topology query is not supported by the loaded driver` | 主控驱动版本过旧，不支持拓扑查询       | 安装与 `axcl-smi` 配套的主控软件包。                            |
 | `axcl-smi: no AXCL card topology found`                      | 主控上没有连接的卡，也没有以本片设备（Local Device）运行 AXCL | 确认设备已正确安装并上电。                                      |
 | `axcl-smi: failed to query topology, ret = 0x...`            | 查询驱动拓扑信息失败                       | 检查主控驱动状态及 `dmesg`，用 `AXCL_HOST_CONSOLE_LEVEL=3` 查看 Runtime 日志。 |
 | `'fw' requires a subcommand: status or update`               | 直接执行 `axcl-smi fw` 未带子命令          | 明确指定 `axcl-smi fw status` 或 `axcl-smi fw update`。         |
-| `'fw <status\|update>' does not support -d; use -c <card_id>` | `fw` 子命令传入了 `-d`                     | 去掉 `-d`，改用 `-c <card_id>`。                                |
+| `'fw <status\|update>' accepts either -c <card_id> or -d <device>, not both` | 同时指定了 `-c` 和 `-d`                    | 只保留其中一个。                                                |
+| `'fw update' requires -c <card_id> or -d <device>`           | `fw update` 未指定目标卡或目标设备         | 加上 `-c <card_id>` 或 `-d <device>`。                          |
+| `axcl-smi: device D not found or has no card id (ret = 0x...)` | `fw status` / `fw update` 指定的 `-d` 设备不存在或无法关联到所属卡 | 先执行 `axcl-smi` 或 `axcl-smi topo` 确认当前有效的设备索引。 |
 | `axcl-smi: firmware management is not supported by the loaded driver` / `firmware update is not supported by the loaded driver` | 主控驱动版本过旧，或当前环境非 64 位 Linux | 确认主控为 64 位 Linux，并安装与 `axcl-smi` 配套的主控软件包。 |
-| `axcl-smi: firmware update requires root (CAP_SYS_ADMIN)`    | 当前用户无 root 权限                       | 使用 `sudo` 或 root 账户重新执行（目标卡未被复位）。             |
+| `axcl-smi: device D cannot be updated independently (Local SoC, C2C cascade chip, or unsupported driver); use 'axcl-smi fw update -c N <image>'` | 目标设备不支持单独升级（如 C2C 级联芯片、本片设备或驱动版本过旧） | C2C 级联卡请改用 `axcl-smi fw update -c N <image>` 整卡升级；本片设备不支持 SPL 在线升级；驱动过旧时升级主控软件包。 |
+| `axcl-smi: firmware update requires root (CAP_SYS_ADMIN)`    | 当前用户无 root 权限                       | 使用 `sudo` 或 root 账户重新执行（目标未被复位）。               |
 | `axcl-smi: a card may be offline, held in SPL or being updated; wait for it or check 'dmesg'` | 初始化超时，可能有卡正在升级、离线或停留在 SPL | 若有升级正在进行，待其完成且卡重新上线后再试；否则查看主控 `dmesg`。 |
 | `axcl-smi: no AXCL card found`                               | 主控未发现任何 AXCL 卡                     | 确认加速卡已正确安装并上电，驱动已正常加载。                    |
-| `axcl-smi: card N is a Local SoC device; PCIe-NOR SPL update is not supported` | 目标卡为本片设备（Local Device）           | 本片设备不支持 PCIe-NOR SPL 在线升级。                          |
-| `axcl-smi: card N is in use by active AXCL processes:`       | 目标卡上有正在运行的 AXCL 进程             | 先停止提示中列出的进程再升级；或加 `--force` 强制升级（升级后需重启这些进程）。 |
-| `axcl-smi: card N has a firmware update in progress` / `card N is busy (another firmware update may be in progress); retry later` | 目标卡正在执行固件升级，或占用进程刚退出   | 等待当前升级完成且卡重新上线后再试；勿对同卡并发升级。           |
+| `axcl-smi: card N is a Local SoC device; PCIe-NOR SPL update is not supported` / `device D belongs to a Local SoC card; ...` | 目标为本片设备（Local Device）             | 本片设备不支持 PCIe-NOR SPL 在线升级。                          |
+| `axcl-smi: <card N\|device D> is in use by active AXCL processes:` | 目标上有正在运行的 AXCL 进程               | 先停止提示中列出的进程再操作；或加 `--force` 强制执行（完成后需重启这些进程）。 |
+| `axcl-smi: card N has a firmware update in progress` / `<card N\|device D> is busy (another reboot or firmware update may be in progress); retry later` | 目标卡正在执行重启或固件升级，或占用进程刚退出 | 等待当前重启或升级完成且设备恢复上线后再试；勿对同卡并发操作。 |
 | `axcl-smi: raw SPL binary '<路径>' has no card profile metadata; use an .axp package or pass --force to proceed` | 传入了裸 SPL `.bin` 但未加 `--force`       | 改用官方 `.axp` 固件包；确认裸 `.bin` 与硬件完全匹配时再加 `--force`。 |
 | `axcl-smi: firmware variant mismatch on device D: ...`       | `.axp` 固件包板型与目标卡不匹配（如 1 芯与 4 芯混用） | 更换与目标卡板型一致的 `.axp` 固件包（加 `--force` 也不会放行）。 |
 | `axcl-smi: device D of card N runs an SPL without A/B update support; ...` | 卡上当前运行的旧版 SPL 不支持 A/B 在线升级 | 先按传统烧录方式升级到支持 A/B 的固件版本，再使用在线升级。      |
 | `axcl-smi: device D of card N runs an uncommitted trial SPL in slot <A\|B>; ...` | 该芯片仍处于未提交的试跑状态               | 复位目标卡或重启主机，待 `axcl-smi fw status -c N` 确认不再有 `(trial)` 标记后再重试升级。 |
-| `Result : FAILED (trial boot failed; card rolled back to slot <A\|B>)` | 新 SPL 试跑失败，卡已自动回滚到原稳定槽    | 待卡在后台重新加载系统固件上线后，核对固件包版本与完整性，再重新升级。 |
+| `Result : FAILED (trial boot failed; <card\|device> rolled back to slot <A\|B>)` | 新 SPL 试跑失败，目标已自动回滚到原稳定槽  | 待目标在后台重新加载系统固件上线后，核对固件包版本与完整性，再重新升级。 |
 | `Committed Chips: K / N (PARTIAL COMMIT)` / `Result : FAILED (uncommitted chips remain in trial state)` | 多芯卡提交阶段中途失败，部分芯片滞留未提交试跑态 | 复位目标卡或重启主机，待 `axcl-smi fw status -c N` 确认全部芯片均无 `(trial)` 标记后再重新升级；若仍异常请查看 `dmesg` 并联系技术支持。 |
-| `Result : FAILED (card may be held in SPL and is not reloading firmware)` | 复位或试跑阶段失败，卡未能自动重新加载系统固件 | 请重启主机并查看主控 `dmesg`；若重启后仍未恢复，请联系技术支持。 |
+| `Result : FAILED (<card\|device> may be held in SPL and is not reloading firmware)` | 复位或试跑阶段失败，目标未能自动重新加载系统固件 | 请重启主机并查看主控 `dmesg`；若重启后仍未恢复，请联系技术支持。 |
+| `'reboot' accepts either -c <card_id> or -d <device>, not both` / `'reboot' requires -c <card_id> or -d <device>` | `reboot` 同时指定了 `-c` 和 `-d`，或两者均未指定 | 按需指定 `-c <card_id>` 或 `-d <device>` 之一。                  |
+| `axcl-smi: card N does not support reboot (Local SoC card or unsupported driver)` | 目标卡为本片设备，或主控驱动版本过旧       | 本片设备不支持 `reboot`；PCIe 卡请确认已安装配套的主控软件包。   |
+| `axcl-smi: device D cannot be rebooted independently (Local SoC or C2C cascade chip); use 'axcl-smi reboot -c <card_id>'` | 目标设备为本片设备或 C2C 级联芯片，无法单独重启 | C2C 级联卡请改用 `axcl-smi reboot -c <card_id>` 整卡重启；本片设备不支持 `reboot`。 |
+| `axcl-smi: card N not found or unreachable` / `device D not found, already removed, or unreachable` | 目标卡或设备不存在、已移除或不可达         | 执行 `axcl-smi` 或 `axcl-smi topo` 确认当前有效的卡号和设备索引。 |
+| `axcl-smi: <card N\|device D> reboot triggered, but timed out waiting ... to return ONLINE` | 复位已下发，但等待设备恢复在线超时         | 检查主控 `dmesg` 并稍后执行 `axcl-smi` 确认设备是否恢复上线。    |
+| `axcl-smi: failed to reboot <card N\|device D>, ret = 0x...`（非 root 执行时附加 `(may require root / CAP_SYS_ADMIN)`） | 权限不足或底层复位失败                     | 确认使用 `sudo` 或 root 权限执行；仍有失败时查看主控 `dmesg` 与 Runtime 日志。 |
 
 命令成功时返回 `0`，失败时返回非 `0`。

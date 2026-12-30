@@ -4,7 +4,7 @@
 
 在单 SoC 场景中，应用通常面对本地操作系统、本地进程地址空间和本地设备内存层次。AXCL 面向主从架构，Host 侧运行应用和 AXCL runtime，Device 侧提供 AI 计算、媒体处理等硬件能力；两侧地址空间不同，跨端数据访问由 AXCL runtime API 完成。
 
-与单 SoC 场景相比，AXCL 的内存管理更强调 Host 和 Device 之间的边界。Host 虚拟地址和 Device 地址具有不同语义，`devPtr` 是传递给 AXCL API 的不透明 Device 内存句柄，既不是 Host 指针，也不是 Device 地址。
+与单 SoC 场景相比，AXCL 的内存管理更强调 Host 和 Device 之间的边界。Host 虚拟地址和 Device 内存地址具有不同语义，`devPtr` 是由 AXCL Runtime 管理的设备内存地址，用于 AXCL API，支持在单块分配或注册范围内进行字节偏移运算，但不可在 Host 侧解引用，也并非 Device PA 或 Device VA。
 
 AXCL 提供同步和异步两类拷贝接口，用于在 Host / Device 之间搬运数据。同步拷贝接口返回时，本次拷贝已经完成；异步拷贝接口返回时，拷贝只是已经提交，数据是否可用需要通过对应的 Stream、Event 或 Device 同步接口确认。
 
@@ -22,18 +22,18 @@ AXCL 提供同步和异步两类拷贝接口，用于在 Host / Device 之间搬
 
 ### 1.1. Device 内存
 
-AXCL 提供 [axclrtMalloc](../c/memory_api.md#axclrtMalloc) 和 [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) 在调用线程当前 Context 所属的 Device 上分配内存，并通过 `devPtr` 返回给 Host。Host 将 `devPtr` 作为 Device 内存句柄传递给 AXCL runtime API。`devPtr` 不是 Device 物理地址，不能直接传给 NATIVE SDK 接口；转换方法参见 [外部 Device 内存互操作](memory.md#memory-external-device-memory)。
+AXCL 提供 [axclrtMalloc](../c/memory_api.md#axclrtMalloc) 和 [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) 在调用线程当前 Context 所属的 Device 上分配内存，并通过 `devPtr` 返回已分配内存的设备内存基地址。两个接口返回的是同一种设备内存地址，区别仅在于是否带 cache。`devPtr` 既不是 Device 物理地址（Device PA），也不是 Device 虚拟地址（Device VA），不能直接传给 NATIVE SDK 接口；转换方法参见 [外部 Device 内存互操作](memory.md#memory-external-device-memory)。
 
 | 操作 | API | 说明 |
 |---|---|---|
-| 分配 Device 内存 | [axclrtMalloc](../c/memory_api.md#axclrtMalloc) | 分配物理连续 Device 内存。分配的内存不做初始化 |
-| 分配 cached Device 内存 | [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) | 分配具有 cached 属性的物理连续 Device 内存，cached 属性可通过 [axclrtPointerGetAttributes](../c/memory_api.md#axclrtPointerGetAttributes) 查询。需要时使用 [axclrtMemFlush](../c/memory_api.md#axclrtMemFlush) 和 [axclrtMemInvalidate](../c/memory_api.md#axclrtMemInvalidate) 维护 cache 一致性 |
-| 释放 Device 内存 | [axclrtFree](../c/memory_api.md#axclrtFree) | 释放 `axclrtMalloc` / `axclrtMallocCached` 分配的内存，或释放 `axclrtIpcMemImportByKey` 导入的句柄 |
+| 分配 Device 内存 | [axclrtMalloc](../c/memory_api.md#axclrtMalloc) | 分配不带 cache（非 cached）的物理连续 Device 内存，Device CPU 与 NPU / DMA 之间无需用户维护 cache 一致性 |
+| 分配 cached Device 内存 | [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) | 分配带 cache（cached）的物理连续 Device 内存，cached 属性可通过 [axclrtPointerGetAttributes](../c/memory_api.md#axclrtPointerGetAttributes) 查询。需要时使用 [axclrtMemFlush](../c/memory_api.md#axclrtMemFlush) 和 [axclrtMemInvalidate](../c/memory_api.md#axclrtMemInvalidate) 维护 cache 一致性 |
+| 释放 Device 内存 | [axclrtFree](../c/memory_api.md#axclrtFree) | 释放 `axclrtMalloc` / `axclrtMallocCached` 分配的内存，或释放 `axclrtIpcMemImportByKey` 导入的本地设备内存地址映射 |
 
 ```{important}
-- `devPtr` 不是 Host 进程中的可访问地址，不能在 Host 侧解引用。
-- [axclrtFree](../c/memory_api.md#axclrtFree) 必须传入 [axclrtMalloc](../c/memory_api.md#axclrtMalloc) / [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) 返回的基地址句柄，偏移后的指针会被拒绝。
-- 释放本进程分配的内存时，调用线程的当前 Context 必须属于拥有该内存的 Device。
+- `devPtr` 不是 Host 进程中的可访问地址，不能在 Host 侧解引用，也不是 Device PA 或 Device VA。
+- 支持在单块分配或注册范围内对 `devPtr` 进行字节偏移运算（如 `(uint8_t *)devPtr + offset`），偏移后的设备内存地址可用于数据搬运、置位、比较、cache 维护、推理及地址导出等操作。
+- [axclrtFree](../c/memory_api.md#axclrtFree)、[axclrtIpcMemGetExportKey](../c/memory_api.md#axclrtIpcMemGetExportKey) 和 [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) 必须传入分配、导入或注册时返回的基地址，偏移后的地址会被拒绝。
 - 频繁分配和释放会降低性能，建议尽量预先分配内存。
 ```
 
@@ -59,39 +59,39 @@ AXCL 提供 [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) 在 Host 侧
 
 ### 1.3. 外部 Device 内存
 
-NATIVE SDK 接口（例如 `AX_XXX_YYYY` 类接口）使用 Device 物理地址和 Device 虚拟地址描述内存，与 AXCL 的 `devPtr` 句柄不同。AXCL 提供以下接口，在两者之间转换同一块 Device 内存，使 NATIVE SDK 接口和 AXCL runtime API 可以配合使用。地址和大小通过 [axclrtDevMemDesc](../c/reference/struct.md#axclrtDevMemDesc) 传递。
+NATIVE SDK 接口（例如 `AX_XXX_YYYY` 类接口）使用 Device 物理地址和 Device 虚拟地址描述内存，与 AXCL 的设备内存地址（`devPtr`）不同。AXCL 提供以下接口，在两者之间转换同一块 Device 内存，使 NATIVE SDK 接口和 AXCL runtime API 可以配合使用。地址和大小通过 [axclrtDevMemDesc](../c/reference/struct.md#axclrtDevMemDesc) 传递。
 
 | 操作 | API | 说明 |
 |---|---|---|
 | 导出 Device 地址 | [axclrtMemGetDevAddr](../c/memory_api.md#axclrtMemGetDevAddr) | 由 `devPtr` 导出 Device 物理地址和虚拟地址，供 NATIVE SDK 接口使用 |
-| 注册外部 Device 内存 | [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) | 将 NATIVE SDK 接口返回的 Device 物理地址和虚拟地址注册为 `devPtr` 句柄 |
-| 注销外部 Device 内存 | [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) | 注销由 `axclrtMemMapDevAddr` 注册的 `devPtr` 句柄 |
-| 查询地址范围 | [axclrtMemGetAddressRange](../c/memory_api.md#axclrtMemGetAddressRange) | 查询 `devPtr` 所属分配或注册的基地址句柄和总大小 |
+| 注册外部 Device 内存 | [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) | 将 NATIVE SDK 接口返回的 Device 物理地址和虚拟地址注册为设备内存地址（`devPtr`） |
+| 注销外部 Device 内存 | [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) | 注销由 `axclrtMemMapDevAddr` 注册的设备内存基地址（`devPtr`） |
+| 查询地址范围 | [axclrtMemGetAddressRange](../c/memory_api.md#axclrtMemGetAddressRange) | 查询 `devPtr` 所属分配或注册的基地址和总大小 |
 
 ```{important}
-- [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) 只创建 `devPtr` 句柄，不创建 NATIVE 虚拟地址映射，也不接管外部内存的所有权。传入的物理地址必须是 Device 物理地址，不能是 `devPtr`；调用者需要保证物理地址和虚拟地址对应同一块有效内存。
-- [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) 只注销该句柄，不释放 NATIVE 内存。外部内存需要在所有使用该句柄的操作完成后，通过对应的 NATIVE SDK 接口释放。
-- 设备被 reset 后，该设备上已注册的句柄全部失效，不能再使用，也不能再传给 [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr)。
+- [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) 只创建设备内存地址（`devPtr`），不创建 NATIVE 虚拟地址映射，也不接管外部内存的所有权。传入的物理地址必须是 Device 物理地址，不能是 `devPtr`；调用者需要保证物理地址和虚拟地址对应同一块有效内存。
+- [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) 只注销该设备内存地址，不释放 NATIVE 内存。外部内存需要在所有使用该设备内存地址的操作完成后，通过对应的 NATIVE SDK 接口释放。
+- 设备被 reset 后，该设备上已注册的设备内存地址全部失效，不能再使用，也不能再传给 [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr)。
 ```
 
 典型调用流程参见 [外部 Device 内存互操作](memory.md#memory-external-device-memory)。
 
 ### 1.4. 跨进程共享内存
 
-AXCL 提供以下接口，在多个进程之间共享同一块 Device 内存。分配内存的进程（Producer）导出 IPC Key，其他进程（Consumer）凭 IPC Key 导入，得到本进程内可用的 `devPtr` 句柄。双方访问的是同一块 Device 内存，不需要拷贝数据。
+AXCL 提供以下接口，在多个进程之间共享同一块 Device 内存。分配内存的进程（Producer）导出 IPC Key，其他进程（Consumer）凭 IPC Key 导入，得到本进程内可用的设备内存基地址（`devPtr`）。双方访问的是同一块 Device 内存，不需要拷贝数据。
 
 | 操作 | API | 说明 |
 |---|---|---|
-| 导出 | [axclrtIpcMemGetExportKey](../c/memory_api.md#axclrtIpcMemGetExportKey) | Producer 导出本进程通过 `axclrtMalloc` / `axclrtMallocCached` 分配的内存基地址句柄，得到 IPC Key。同一分配同一时刻最多只有一个已导出的 Key。导入得到的句柄、`axclrtMemMapDevAddr` 注册的句柄以及 AXSHMEM 对称堆中的句柄均不能导出。 |
+| 导出 | [axclrtIpcMemGetExportKey](../c/memory_api.md#axclrtIpcMemGetExportKey) | Producer 导出本进程通过 `axclrtMalloc` / `axclrtMallocCached` 分配的设备内存基地址，得到 IPC Key。同一分配同一时刻最多只有一个已导出的 Key。导入得到的设备内存地址、`axclrtMemMapDevAddr` 注册的设备内存地址以及 AXSHMEM 对称堆中的设备内存地址均不能导出。 |
 | 设置导入白名单 | [axclrtIpcMemSetImportPid](../c/memory_api.md#axclrtIpcMemSetImportPid) | Producer 设置允许导入该 IPC Key 的进程（Host TGID）。每次调用都会替换之前的白名单。如需跳过白名单检查，改为在导出时使用 [AXCL_IPC_EXPORT_FLAG_DISABLE_PID_VALIDATION](../c/reference/macro.md#AXCL_IPC_EXPORT_FLAG_DISABLE_PID_VALIDATION) |
 | 查询 Host TGID | [axclrtDeviceGetBareTgid](../c/device_api.md#axclrtDeviceGetBareTgid) | Consumer 查询自身在初始 PID 命名空间中的 TGID，供 Producer 设置白名单 |
-| 导入 | [axclrtIpcMemImportByKey](../c/memory_api.md#axclrtIpcMemImportByKey) | Consumer 凭 IPC Key 导入，得到本进程的 `devPtr` 句柄。拥有该内存的 Device 必须已在 Consumer 进程中激活。每次导入持有一个 IPC 引用，并返回一个新句柄 |
+| 导入 | [axclrtIpcMemImportByKey](../c/memory_api.md#axclrtIpcMemImportByKey) | Consumer 凭 IPC Key 导入，得到本进程的设备内存基地址（`devPtr`）。拥有该内存的 Device 必须已在 Consumer 进程中激活。每次导入持有一个 IPC 引用，并返回一个新的基地址 |
 | 关闭 | [axclrtIpcMemClose](../c/memory_api.md#axclrtIpcMemClose) | Producer 和 Consumer 各自释放 IPC 引用，每次导出或导入对应一次调用。Producer 关闭该 Key 后，新的导入会失败 |
 
 ```{important}
-- 共享内存的生命周期由 Producer 决定。Producer 不得在所有 Consumer 使用结束前释放该内存，否则 Consumer 的 Device 访问结果未定义。Consumer 关闭 IPC Key 或释放句柄，不会延长 Producer 内存的生命周期。
+- 共享内存的生命周期由 Producer 决定。Producer 不得在所有 Consumer 使用结束前释放该内存，否则 Consumer 的 Device 访问结果未定义。Consumer 关闭 IPC Key 或释放设备内存地址，不会延长 Producer 内存的生命周期。
 - 对同一个 IPC Key，所有 Consumer 应先于 Producer 调用 [axclrtIpcMemClose](../c/memory_api.md#axclrtIpcMemClose)。
-- Consumer 调用 [axclrtFree](../c/memory_api.md#axclrtFree) 只释放本进程的句柄，不释放 Device 物理内存。每次导入都必须同时通过 [axclrtIpcMemClose](../c/memory_api.md#axclrtIpcMemClose) 和 [axclrtFree](../c/memory_api.md#axclrtFree) 释放。
+- Consumer 调用 [axclrtFree](../c/memory_api.md#axclrtFree) 只释放本进程的本地设备内存地址映射，不释放 Device 物理内存。每次导入都必须同时通过 [axclrtIpcMemClose](../c/memory_api.md#axclrtIpcMemClose) 和 [axclrtFree](../c/memory_api.md#axclrtFree) 释放。
 - 白名单中的 TGID 仅对添加时已在运行的进程生效，因此需在 Consumer 启动后再设置白名单。
 - 在 Docker、Kubernetes 等容器环境中，白名单必须使用 [axclrtDeviceGetBareTgid](../c/device_api.md#axclrtDeviceGetBareTgid) 返回的 Host TGID，不能使用 `getpid` 返回的容器内 PID。
 ```
@@ -411,11 +411,11 @@ desc.device_pa = phyAddr;
 desc.device_va = virAddr;
 desc.size = size;
 
-/* 将这块内存注册为 devPtr 句柄，之后可传给 AXCL runtime API。 */
+/* 将这块内存注册为设备内存地址（devPtr），之后可传给 AXCL runtime API。 */
 axclrtMemMapDevAddr(&desc, &devMem);
 axclrtMemcpy(hostMem, devMem, size, AXCL_MEMCPY_DEVICE_TO_HOST);
 
-/* 先注销句柄，再通过 NATIVE SDK 接口释放这块内存。 */
+/* 先注销设备内存地址，再通过 NATIVE SDK 接口释放这块内存。 */
 axclrtMemUnmapDevAddr(devMem);
 AX_XXX_YYYY_Release(...);
 
@@ -472,7 +472,7 @@ axclrtMallocHost(&hostMem, size);
 axclrtDeviceGetBareTgid(&bareTgid);
 send_to_producer(bareTgid);
 
-/* 收到 IPC Key 后导入，得到本进程可用的 devPtr 句柄。 */
+/* 收到 IPC Key 后导入，得到本进程可用的设备内存基地址（devPtr）。 */
 receive_from_producer(key);
 axclrtIpcMemImportByKey(&devMem, key);
 
@@ -500,12 +500,13 @@ axclrtResetDevice(0);
 | `AXCL_ERR_COMM_IO` | Host 端存在未映射的内存页，或 Device-to-Host 拷贝的目标包含只读内存页 | 确认 Host 缓冲区已分配、长度未越界且目标内存可写 |
 | `AXCL_ERR_COMM_BUSY` | 一维/二维拷贝遇到提交队列瞬时背压（正常背压，非硬件故障），或 PCIe 通道处于异常/复位状态 | 稍后重试；若持续报错，检查设备与 PCIe 链路状态 |
 | `AXCL_ERR_COMM_TIMEOUT` | 批量拷贝在队列持续满时等待约 5 秒超时（可能已执行部分分段，不代表零搬运），或目标 Device 已离线 | 检查设备在线状态；批量拷贝超时后应将整批作为整体重试或放弃 |
+| `AXCL_ERR_COMM_CANCELED` | 拷贝进行期间设备被重置、DMA 通道正在关闭，或底层 DMA 传输被中止 | 确保在重置设备或释放资源前完成所有同步与异步拷贝，并检查设备与链路状态 |
 | `AXCL_ERR_COMM_CLOSED` | 目标 Device 不存在或已被移除 | 检查硬件连接、驱动加载及设备状态 |
 | `AXCL_ERR_COMM_UNSUPPORT` | 当前传输方向或内存类型不受支持（例如非 DMA coherent 设备的 Device-to-Host 二维拷贝使用了普通 `malloc` 内存） | 改用受支持的传输方式，或使用 [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) 分配 Host 内存 |
 | `AXCL_ERR_COMM_FAIL` | 拷贝过程中进程收到致命信号或 DMA 通道正在关闭 | 检查进程退出信号及设备释放时序，确保在设备关闭前完成所有拷贝 |
 
 ```{note}
-- 同步接口直接返回上述错误码；异步接口调用本身仅校验 Host 参数与内存句柄并提交任务，上表中的传输错误统一由 `stream` 上的下一次 [axclrtSynchronizeStream](../c/stream_api.md#axclrtSynchronizeStream) 返回。
+- 同步接口直接返回上述错误码；异步接口调用本身仅校验 Host 参数与设备内存地址并提交任务，上表中的传输错误统一由 `stream` 上的下一次 [axclrtSynchronizeStream](../c/stream_api.md#axclrtSynchronizeStream) 返回。
 - 一次调用存在多处错误时，返回最先发现的错误，不报告出错的分段下标。
 ```
 
@@ -522,15 +523,17 @@ AXCL 还提供 Device 内存置位和比较接口：
 
 | API | 功能 | 内存对象 |
 |---|---|---|
-| [axclrtMalloc](../c/memory_api.md#axclrtMalloc) | 分配 Device 内存 | Device 内存 |
-| [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) | 分配具有 cached 属性的 Device 内存 | Device 内存 |
-| [axclrtFree](../c/memory_api.md#axclrtFree) | 释放 `axclrtMalloc` / `axclrtMallocCached` 分配的内存，或释放 `axclrtIpcMemImportByKey` 导入的句柄 | Device 内存 |
+| [axclrtMalloc](../c/memory_api.md#axclrtMalloc) | 分配非 cached Device 内存 | Device 内存 |
+| [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) | 分配 cached Device 内存 | Device 内存 |
+| [axclrtFree](../c/memory_api.md#axclrtFree) | 释放 `axclrtMalloc` / `axclrtMallocCached` 分配的内存，或释放 `axclrtIpcMemImportByKey` 导入的本地设备内存地址映射 | Device 内存 |
+| [axclrtMemFlush](../c/memory_api.md#axclrtMemFlush) | 将一段 cached Device 内存的 cache 数据写回 DDR | Device 内存 |
+| [axclrtMemInvalidate](../c/memory_api.md#axclrtMemInvalidate) | 使一段 cached Device 内存对应的 cache 内容失效 | Device 内存 |
 | [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) | 分配已为 AXCL 数据传输准备好的 Host 虚拟内存 | Host 内存 |
 | [axclrtFreeHost](../c/memory_api.md#axclrtFreeHost) | 释放 `axclrtMallocHost` 分配的内存 | Host 内存 |
-| [axclrtMemGetAddressRange](../c/memory_api.md#axclrtMemGetAddressRange) | 查询 `devPtr` 所属分配或注册的基地址句柄和总大小 | Device 内存 |
+| [axclrtMemGetAddressRange](../c/memory_api.md#axclrtMemGetAddressRange) | 查询 `devPtr` 所属分配或注册的基地址和总大小 | Device 内存 |
 | [axclrtMemGetDevAddr](../c/memory_api.md#axclrtMemGetDevAddr) | 由 `devPtr` 导出 Device 物理地址和虚拟地址 | Device 内存 |
-| [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) | 将外部 Device 内存注册为 `devPtr` 句柄 | Device 内存 |
-| [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) | 注销由 `axclrtMemMapDevAddr` 注册的句柄 | Device 内存 |
+| [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) | 将外部 Device 内存注册为设备内存地址（`devPtr`） | Device 内存 |
+| [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) | 注销由 `axclrtMemMapDevAddr` 注册的设备内存基地址 | Device 内存 |
 | [axclrtIpcMemGetExportKey](../c/memory_api.md#axclrtIpcMemGetExportKey) | 导出 Device 内存并获取 IPC Key | Device 内存 |
 | [axclrtIpcMemSetImportPid](../c/memory_api.md#axclrtIpcMemSetImportPid) | 设置允许导入 IPC Key 的进程白名单 | Device 内存 |
 | [axclrtIpcMemImportByKey](../c/memory_api.md#axclrtIpcMemImportByKey) | 凭 IPC Key 导入共享 Device 内存 | Device 内存 |

@@ -4,7 +4,7 @@ This document introduces the AXCL memory model in a Host-Device architecture, an
 
 In a single-SoC scenario, an application typically works with a local operating system, a local process address space, and local device memory. AXCL targets a Host-Device architecture: applications and AXCL runtime run on the Host side, while the Device side provides AI compute, media processing, and other hardware capabilities. The two sides use different address spaces, and cross-end data access is completed through AXCL runtime APIs.
 
-Compared with a single-SoC scenario, AXCL memory management places more emphasis on the boundary between Host and Device. Host virtual addresses and Device addresses have different meanings. `devPtr` is an opaque Device memory handle passed to AXCL APIs; it is neither a Host pointer nor a Device address.
+Compared with a single-SoC scenario, AXCL memory management places more emphasis on the boundary between Host and Device. Host virtual addresses and Device memory addresses have different meanings. `devPtr` is a Device memory address managed by the AXCL runtime for AXCL APIs; it supports byte-offset arithmetic within a single allocation or registration, must not be dereferenced on the Host, and is neither a Device PA nor a Device VA.
 
 AXCL provides both synchronous and asynchronous copy APIs for moving data between Host and Device. When a synchronous copy API returns, the copy has completed. When an asynchronous copy API returns, the copy has only been submitted; confirm that the data is available through the corresponding Stream, Event, or Device synchronization API.
 
@@ -22,18 +22,18 @@ The figure shows the basic memory access boundary in the AXCL Host-Device archit
 
 ### 1.1. Device Memory
 
-AXCL provides [axclrtMalloc](../c/memory_api.md#axclrtMalloc) and [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) to allocate memory on the Device of the calling thread's current Context, and returns it to the Host as `devPtr`. The Host passes `devPtr` as a Device memory handle to AXCL runtime APIs. `devPtr` is not a Device physical address and must not be passed directly to NATIVE SDK APIs; see [External Device Memory Interoperability](memory.md#memory-external-device-memory) for conversion.
+AXCL provides [axclrtMalloc](../c/memory_api.md#axclrtMalloc) and [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) to allocate memory on the Device of the calling thread's current Context, and returns the base address of the allocated Device memory to the Host via `devPtr`. Both APIs return the same kind of Device memory address for AXCL runtime APIs; the only difference is whether the memory is cached. `devPtr` is neither a Device physical address (Device PA) nor a Device virtual address (Device VA), and must not be passed directly to NATIVE SDK APIs; see [External Device Memory Interoperability](memory.md#memory-external-device-memory) for conversion.
 
 | Operation | API | Description |
 |---|---|---|
-| Allocate Device memory | [axclrtMalloc](../c/memory_api.md#axclrtMalloc) | Allocates physically contiguous Device memory. The memory is not initialized. |
-| Allocate cached Device memory | [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) | Allocates physically contiguous Device memory with the cached attribute, which [axclrtPointerGetAttributes](../c/memory_api.md#axclrtPointerGetAttributes) reports. Use [axclrtMemFlush](../c/memory_api.md#axclrtMemFlush) and [axclrtMemInvalidate](../c/memory_api.md#axclrtMemInvalidate) to maintain cache coherency when required. |
-| Free Device memory | [axclrtFree](../c/memory_api.md#axclrtFree) | Frees memory allocated by `axclrtMalloc` / `axclrtMallocCached`, or releases a handle imported by `axclrtIpcMemImportByKey`. |
+| Allocate Device memory | [axclrtMalloc](../c/memory_api.md#axclrtMalloc) | Allocates non-cached, physically contiguous Device memory. No user cache maintenance is required between the Device CPU and NPU/DMA. |
+| Allocate cached Device memory | [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) | Allocates cached, physically contiguous Device memory (with the cached attribute reported by [axclrtPointerGetAttributes](../c/memory_api.md#axclrtPointerGetAttributes)). Use [axclrtMemFlush](../c/memory_api.md#axclrtMemFlush) and [axclrtMemInvalidate](../c/memory_api.md#axclrtMemInvalidate) to maintain cache coherency when required. |
+| Free Device memory | [axclrtFree](../c/memory_api.md#axclrtFree) | Frees memory allocated by `axclrtMalloc` / `axclrtMallocCached`, or releases a local Device memory address mapping imported by `axclrtIpcMemImportByKey`. |
 
 ```{important}
-- `devPtr` is not an accessible address in the Host process and must not be dereferenced on the Host.
-- [axclrtFree](../c/memory_api.md#axclrtFree) must be given the base handle returned by [axclrtMalloc](../c/memory_api.md#axclrtMalloc) / [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached). An offset pointer is rejected.
-- To free locally allocated memory, the calling thread's current Context must belong to the Device that owns the memory.
+- `devPtr` is not an accessible address in the Host process and must not be dereferenced on the Host. It is also neither a Device PA nor a Device VA.
+- Byte-offset arithmetic within a single allocation or registration (such as `(uint8_t *)devPtr + offset`) is supported for data operations, cache maintenance, inference, and address export.
+- [axclrtFree](../c/memory_api.md#axclrtFree), [axclrtIpcMemGetExportKey](../c/memory_api.md#axclrtIpcMemGetExportKey), and [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) must be given the exact base address returned when the memory was allocated, imported, or registered. An interior offset address is rejected.
 - Frequent allocation and release can reduce performance. Preallocate memory where possible.
 ```
 
@@ -59,39 +59,39 @@ AXCL provides [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) to allocat
 
 ### 1.3. External Device Memory
 
-NATIVE SDK APIs, such as `AX_XXX_YYYY` APIs, describe memory by Device physical address and Device virtual address, which differ from the AXCL `devPtr` handle. AXCL provides the following APIs to convert the same Device memory between the two, so that NATIVE SDK APIs and AXCL runtime APIs can be used together. Addresses and sizes are passed through [axclrtDevMemDesc](../c/reference/struct.md#axclrtDevMemDesc).
+NATIVE SDK APIs, such as `AX_XXX_YYYY` APIs, describe memory by Device physical address and Device virtual address, which differ from the AXCL Device memory address (`devPtr`). AXCL provides the following APIs to convert the same Device memory between the two, so that NATIVE SDK APIs and AXCL runtime APIs can be used together. Addresses and sizes are passed through [axclrtDevMemDesc](../c/reference/struct.md#axclrtDevMemDesc).
 
 | Operation | API | Description |
 |---|---|---|
 | Export Device addresses | [axclrtMemGetDevAddr](../c/memory_api.md#axclrtMemGetDevAddr) | Exports the Device physical and virtual addresses from `devPtr` for use by NATIVE SDK APIs. |
-| Register external Device memory | [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) | Registers the Device physical and virtual addresses returned by NATIVE SDK APIs as a `devPtr` handle. |
-| Unregister external Device memory | [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) | Unregisters a `devPtr` handle registered by `axclrtMemMapDevAddr`. |
-| Query address range | [axclrtMemGetAddressRange](../c/memory_api.md#axclrtMemGetAddressRange) | Queries the base handle and total size of the allocation or registration that `devPtr` belongs to. |
+| Register external Device memory | [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) | Registers the Device physical and virtual addresses returned by NATIVE SDK APIs as a Device memory address (`devPtr`). |
+| Unregister external Device memory | [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) | Unregisters a Device memory base address (`devPtr`) registered by `axclrtMemMapDevAddr`. |
+| Query address range | [axclrtMemGetAddressRange](../c/memory_api.md#axclrtMemGetAddressRange) | Queries the base address and total size of the allocation or registration that `devPtr` belongs to. |
 
 ```{important}
-- [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) only creates a `devPtr` handle. It does not create a Device virtual address mapping or take ownership of the external memory. The physical address passed in must be a Device physical address, not a `devPtr`; the caller must ensure that the physical address and the virtual address refer to the same valid memory.
-- [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) only unregisters the handle and does not free the external memory. The external memory must be released through the matching NATIVE SDK API after all operations that use the handle have completed.
-- After a device is reset, all handles registered on that device become invalid. They must not be used again, and must not be passed to [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr).
+- [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) only creates a Device memory address (`devPtr`). It does not create a Device virtual address mapping or take ownership of the external memory. The physical address passed in must be a Device physical address, not a `devPtr`; the caller must ensure that the physical address and the virtual address refer to the same valid memory.
+- [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) only unregisters the Device memory address and does not free the external memory. The external memory must be released through the matching NATIVE SDK API after all operations that use the Device memory address have completed.
+- After a device is reset, all Device memory addresses registered on that device become invalid. They must not be used again, and must not be passed to [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr).
 ```
 
 For a typical call flow, see [External Device Memory Interoperability](memory.md#memory-external-device-memory).
 
 ### 1.4. Cross-Process Shared Memory
 
-AXCL provides the following APIs to share the same Device memory among multiple processes. The process that allocates the memory (Producer) exports an IPC Key, and other processes (Consumers) import it by the IPC Key to obtain a `devPtr` handle valid in their own process. Both sides access the same Device memory, and no data copy is required.
+AXCL provides the following APIs to share the same Device memory among multiple processes. The process that allocates the memory (Producer) exports an IPC Key, and other processes (Consumers) import it by the IPC Key to obtain a Device memory base address (`devPtr`) valid in their own process. Both sides access the same Device memory, and no data copy is required.
 
 | Operation | API | Description |
 |---|---|---|
-| Export | [axclrtIpcMemGetExportKey](../c/memory_api.md#axclrtIpcMemGetExportKey) | The Producer exports the base handle of memory it allocated with `axclrtMalloc` / `axclrtMallocCached` and obtains an IPC Key. An allocation has at most one exported key at a time. Imported handles, handles registered by `axclrtMemMapDevAddr`, and handles from an AXSHMEM symmetric heap cannot be exported. |
+| Export | [axclrtIpcMemGetExportKey](../c/memory_api.md#axclrtIpcMemGetExportKey) | The Producer exports the base address of memory it allocated with `axclrtMalloc` / `axclrtMallocCached` and obtains an IPC Key. An allocation has at most one exported key at a time. Imported Device memory addresses, Device memory addresses registered by `axclrtMemMapDevAddr`, and Device memory addresses from an AXSHMEM symmetric heap cannot be exported. |
 | Set import whitelist | [axclrtIpcMemSetImportPid](../c/memory_api.md#axclrtIpcMemSetImportPid) | The Producer sets the processes (Host TGIDs) allowed to import the IPC Key. Each call replaces the previous whitelist. To skip whitelist checks, export with [AXCL_IPC_EXPORT_FLAG_DISABLE_PID_VALIDATION](../c/reference/macro.md#AXCL_IPC_EXPORT_FLAG_DISABLE_PID_VALIDATION) instead. |
 | Query Host TGID | [axclrtDeviceGetBareTgid](../c/device_api.md#axclrtDeviceGetBareTgid) | A Consumer queries its own TGID in the initial PID namespace, for the Producer to set the whitelist. |
-| Import | [axclrtIpcMemImportByKey](../c/memory_api.md#axclrtIpcMemImportByKey) | A Consumer imports by the IPC Key and obtains a `devPtr` handle in its own process. The Device that owns the memory must be active in the Consumer process. Each import takes one IPC reference and returns a new handle. |
+| Import | [axclrtIpcMemImportByKey](../c/memory_api.md#axclrtIpcMemImportByKey) | A Consumer imports by the IPC Key and obtains a Device memory base address (`devPtr`) in its own process. The Device that owns the memory must be active in the Consumer process. Each import takes one IPC reference and returns a new base address. |
 | Close | [axclrtIpcMemClose](../c/memory_api.md#axclrtIpcMemClose) | The Producer and each Consumer release their own IPC references, one call per export or import. After the Producer closes the key, new imports fail. |
 
 ```{important}
-- The Producer determines the lifetime of the shared memory. It must not free the memory before all Consumers finish using it; otherwise Device access from the Consumers is undefined. Closing the IPC Key or freeing a handle in a Consumer does not extend the lifetime of the Producer's memory.
+- The Producer determines the lifetime of the shared memory. It must not free the memory before all Consumers finish using it; otherwise Device access from the Consumers is undefined. Closing the IPC Key or releasing a Device memory address in a Consumer does not extend the lifetime of the Producer's memory.
 - For the same IPC Key, all Consumers should call [axclrtIpcMemClose](../c/memory_api.md#axclrtIpcMemClose) before the Producer does.
-- Calling [axclrtFree](../c/memory_api.md#axclrtFree) in a Consumer only releases the handle in that process and does not release the Device physical memory. Each import must be released with both [axclrtIpcMemClose](../c/memory_api.md#axclrtIpcMemClose) and [axclrtFree](../c/memory_api.md#axclrtFree).
+- Calling [axclrtFree](../c/memory_api.md#axclrtFree) in a Consumer only releases the local Device memory address mapping in that process and does not release the Device physical memory. Each import must be released with both [axclrtIpcMemClose](../c/memory_api.md#axclrtIpcMemClose) and [axclrtFree](../c/memory_api.md#axclrtFree).
 - A whitelisted TGID is accepted only for a process that was already running when it was added. Set the whitelist after the Consumer has started.
 - In containerized environments such as Docker and Kubernetes, the whitelist must use the Host TGID returned by [axclrtDeviceGetBareTgid](../c/device_api.md#axclrtDeviceGetBareTgid), not the in-container PID returned by `getpid`.
 ```
@@ -411,11 +411,11 @@ desc.device_pa = phyAddr;
 desc.device_va = virAddr;
 desc.size = size;
 
-/* Register the memory as a devPtr handle, which can then be passed to AXCL runtime APIs. */
+/* Register the memory as a Device memory address (devPtr), which can then be passed to AXCL runtime APIs. */
 axclrtMemMapDevAddr(&desc, &devMem);
 axclrtMemcpy(hostMem, devMem, size, AXCL_MEMCPY_DEVICE_TO_HOST);
 
-/* Unregister the handle first, then release the memory through the NATIVE SDK API. */
+/* Unregister the Device memory address first, then release the memory through the NATIVE SDK API. */
 axclrtMemUnmapDevAddr(devMem);
 AX_XXX_YYYY_Release(...);
 
@@ -472,7 +472,7 @@ axclrtMallocHost(&hostMem, size);
 axclrtDeviceGetBareTgid(&bareTgid);
 send_to_producer(bareTgid);
 
-/* After receiving the IPC Key, import it to obtain a devPtr handle valid in this process. */
+/* After receiving the IPC Key, import it to obtain a Device memory base address (devPtr) valid in this process. */
 receive_from_producer(key);
 axclrtIpcMemImportByKey(&devMem, key);
 
@@ -500,12 +500,13 @@ axclrtResetDevice(0);
 | `AXCL_ERR_COMM_IO` | Host buffer contains an unmapped page, or a read-only page for a Device-to-Host copy | Verify the Host buffer is allocated, within bounds, and writable for D2H copies |
 | `AXCL_ERR_COMM_BUSY` | Transient submission-queue backpressure on 1D/2D copies (normal backpressure, not a hardware fault), or the PCIe channel is in an error/reset state | Retry after a short delay; if persistent, check Device and PCIe link status |
 | `AXCL_ERR_COMM_TIMEOUT` | Batch copy timed out after ~5 seconds waiting for queue space (some leading segments may already have run), or the target Device is offline | Check Device online status; retry or abandon the batch as a whole after a timeout |
+| `AXCL_ERR_COMM_CANCELED` | The Device was reset, the DMA channel was closing while the copy was in progress, or the underlying DMA transfer was aborted | Ensure all synchronous and asynchronous copies complete before resetting the Device or releasing resources, and check Device and link status |
 | `AXCL_ERR_COMM_CLOSED` | The target Device does not exist or has been removed | Check hardware seating, driver loading, and Device status |
 | `AXCL_ERR_COMM_UNSUPPORT` | Transfer direction or memory type is not supported (for example, a D2H 2D copy into plain `malloc` memory on a non-DMA-coherent Device) | Use a supported transfer mode or allocate Host memory with [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) |
 | `AXCL_ERR_COMM_FAIL` | Process received a fatal signal during submission, or the DMA channel is closing | Check process signals and teardown order to finish copies before releasing the Device |
 
 ```{note}
-- A synchronous function returns these codes directly. An asynchronous function validates Host parameters and memory handles and enqueues the task; all transfer errors in the table above are reported by the next [axclrtSynchronizeStream](../c/stream_api.md#axclrtSynchronizeStream) on `stream`.
+- A synchronous function returns these codes directly. An asynchronous function validates Host parameters and Device memory addresses and enqueues the task; all transfer errors in the table above are reported by the next [axclrtSynchronizeStream](../c/stream_api.md#axclrtSynchronizeStream) on `stream`.
 - When several things are wrong in one call, the first error found is reported, and the index of the offending segment is not reported.
 ```
 
@@ -522,15 +523,17 @@ AXCL also provides APIs for setting and comparing Device memory:
 
 | API | Function | Memory object |
 |---|---|---|
-| [axclrtMalloc](../c/memory_api.md#axclrtMalloc) | Allocates Device memory. | Device memory |
-| [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) | Allocates Device memory with the cached attribute. | Device memory |
-| [axclrtFree](../c/memory_api.md#axclrtFree) | Frees memory allocated by `axclrtMalloc` / `axclrtMallocCached`, or releases a handle imported by `axclrtIpcMemImportByKey`. | Device memory |
+| [axclrtMalloc](../c/memory_api.md#axclrtMalloc) | Allocates non-cached Device memory. | Device memory |
+| [axclrtMallocCached](../c/memory_api.md#axclrtMallocCached) | Allocates cached Device memory. | Device memory |
+| [axclrtFree](../c/memory_api.md#axclrtFree) | Frees memory allocated by `axclrtMalloc` / `axclrtMallocCached`, or releases a local Device memory address mapping imported by `axclrtIpcMemImportByKey`. | Device memory |
+| [axclrtMemFlush](../c/memory_api.md#axclrtMemFlush) | Writes cached data for a Device memory range back to DDR. | Device memory |
+| [axclrtMemInvalidate](../c/memory_api.md#axclrtMemInvalidate) | Invalidates cached data for a Device memory range. | Device memory |
 | [axclrtMallocHost](../c/memory_api.md#axclrtMallocHost) | Allocates Host virtual memory prepared for AXCL data transfer. | Host memory |
 | [axclrtFreeHost](../c/memory_api.md#axclrtFreeHost) | Frees memory allocated by `axclrtMallocHost`. | Host memory |
-| [axclrtMemGetAddressRange](../c/memory_api.md#axclrtMemGetAddressRange) | Queries the base handle and total size of the allocation or registration that `devPtr` belongs to. | Device memory |
+| [axclrtMemGetAddressRange](../c/memory_api.md#axclrtMemGetAddressRange) | Queries the base address and total size of the allocation or registration that `devPtr` belongs to. | Device memory |
 | [axclrtMemGetDevAddr](../c/memory_api.md#axclrtMemGetDevAddr) | Exports the Device physical and virtual addresses from `devPtr`. | Device memory |
-| [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) | Registers external Device memory as a `devPtr` handle. | Device memory |
-| [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) | Unregisters a handle registered by `axclrtMemMapDevAddr`. | Device memory |
+| [axclrtMemMapDevAddr](../c/memory_api.md#axclrtMemMapDevAddr) | Registers external Device memory as a Device memory address (`devPtr`). | Device memory |
+| [axclrtMemUnmapDevAddr](../c/memory_api.md#axclrtMemUnmapDevAddr) | Unregisters a Device memory base address registered by `axclrtMemMapDevAddr`. | Device memory |
 | [axclrtIpcMemGetExportKey](../c/memory_api.md#axclrtIpcMemGetExportKey) | Exports Device memory and obtains an IPC Key. | Device memory |
 | [axclrtIpcMemSetImportPid](../c/memory_api.md#axclrtIpcMemSetImportPid) | Sets the whitelist of processes allowed to import an IPC Key. | Device memory |
 | [axclrtIpcMemImportByKey](../c/memory_api.md#axclrtIpcMemImportByKey) | Imports shared Device memory by an IPC Key. | Device memory |

@@ -442,7 +442,7 @@ Memory type for Engine Stream IO buffers.
 
 ```c
 typedef enum axclrtEngineStreamMemType {
-    AXCL_ENGINE_STREAM_MEM_AUTO            = 0, /*!< Resolve CACHED/UNCACHED automatically from RT Token-VA on Host. */
+    AXCL_ENGINE_STREAM_MEM_AUTO            = 0, /*!< Resolve CACHED/UNCACHED automatically from the Device memory address on Host. */
     AXCL_ENGINE_STREAM_MEM_HOST            = 1, /*!< Host virtual-only memory (CPU backend only). */
     AXCL_ENGINE_STREAM_MEM_SHARED_UNCACHED = 2, /*!< Shared uncached memory with both VA and PA. */
     AXCL_ENGINE_STREAM_MEM_SHARED_CACHED   = 3, /*!< Shared cached memory with both VA and PA. */
@@ -454,7 +454,7 @@ typedef enum axclrtEngineStreamMemType {
 
 | Symbol | Value | Description |
 |---|---|---|
-| <a id="AXCL_ENGINE_STREAM_MEM_AUTO"></a>AXCL_ENGINE_STREAM_MEM_AUTO | 0 | Resolve CACHED/UNCACHED automatically from RT Token-VA on Host. |
+| <a id="AXCL_ENGINE_STREAM_MEM_AUTO"></a>AXCL_ENGINE_STREAM_MEM_AUTO | 0 | Resolve CACHED/UNCACHED automatically from the Device memory address on Host. |
 | <a id="AXCL_ENGINE_STREAM_MEM_HOST"></a>AXCL_ENGINE_STREAM_MEM_HOST | 1 | Host virtual-only memory (CPU backend only). |
 | <a id="AXCL_ENGINE_STREAM_MEM_SHARED_UNCACHED"></a>AXCL_ENGINE_STREAM_MEM_SHARED_UNCACHED | 2 | Shared uncached memory with both VA and PA. |
 | <a id="AXCL_ENGINE_STREAM_MEM_SHARED_CACHED"></a>AXCL_ENGINE_STREAM_MEM_SHARED_CACHED | 3 | Shared cached memory with both VA and PA. |
